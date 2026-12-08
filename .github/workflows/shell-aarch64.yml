@@ -1,0 +1,38 @@
+name: Shell aarch64 (V50S, native)
+
+# cheip-shell alone, built natively on GitHub's free arm64 runner (public repos).
+# Same feature set the phones use (DRM/KMS direct). The binary is uploaded as an
+# artifact together with its sha256.
+on:
+  push:
+    branches: [v50s-aarch64]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libfontconfig1-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libdrm-dev libseat-dev \
+            libegl-dev libgles-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+          key: aarch64-v50s
+      - name: Build
+        working-directory: shell
+        run: cargo build --release --no-default-features --features device --bin cheip-shell
+      - name: Package
+        run: |
+          mkdir -p out && cp shell/target/release/cheip-shell out/
+          file out/cheip-shell; ls -l out/cheip-shell
+          (cd out && sha256sum cheip-shell | tee cheip-shell.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cheip-shell-aarch64
+          path: out/*
