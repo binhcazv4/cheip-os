@@ -38,4 +38,4 @@ jobs:
           path: out/*
       - name: Unit tests (double tap)
         working-directory: shell
-        run: cargo test --release --no-default-features --features device --lib keys::
+        run: cargo test --release --no-default-features --features device --lib keys::tests
