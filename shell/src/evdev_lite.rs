@@ -8,6 +8,10 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 
 pub const EV_KEY: u16 = 0x01;
+pub const EV_ABS: u16 = 0x03;
+pub const BTN_TOUCH: u16 = 330;
+pub const ABS_Y: u16 = 0x01;
+pub const ABS_MT_POSITION_Y: u16 = 0x36;
 pub const EV_FF: u16 = 0x15;
 pub const FF_RUMBLE: u16 = 0x50;
 pub const KEY_VOLUMEDOWN: u16 = 114;

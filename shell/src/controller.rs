@@ -2588,6 +2588,7 @@ const TIMEOUTS: [u64; 6] = [15, 30, 60, 120, 300, 0];
 
 /// Every second: turn the screen off after the chosen time without touches
 fn screen_timeout_tick(ui: &AppWindow) {
+    crate::keys::SCREEN_OFF.store(ui.global::<Shell>().get_screen_off(), std::sync::atomic::Ordering::Relaxed);
     let Some(st) = shared() else { return };
     let idx = ui.global::<Sys>().get_screen_timeout().clamp(0, 5) as usize;
     let limit = TIMEOUTS[idx];

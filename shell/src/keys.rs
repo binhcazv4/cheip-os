@@ -35,6 +35,60 @@ pub fn mono_ms() -> u64 {
     START.get_or_init(web_time::Instant::now).elapsed().as_millis() as u64 + 1
 }
 
+/// Screen currently off (shell state), refreshed every second by the screen
+/// timeout tick: the double tap reads it from the touch thread
+pub static SCREEN_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Double tap: two quick short taps within DOUBLE_TAP_MS. Screen off: anywhere
+/// wakes it. Screen on: only on the top strip (status bar) puts it to sleep,
+/// so double taps inside apps (zoom, browser) never blank the screen
+const DOUBLE_TAP_MS: u64 = 500;
+const TAP_MAX_MS: u64 = 300;
+const STATUS_BAR_Y: i32 = 200;
+
+/// Feeds touch events in; true when a double tap that should toggle the screen just completed
+#[derive(Default)]
+pub struct DoubleTap {
+    down_at: u64,
+    down_y: i32,
+    cur_y: i32,
+    last_tap_at: u64,
+    last_tap_y: i32,
+}
+
+impl DoubleTap {
+    pub fn feed(&mut self, kind: u16, code: u16, value: i32, now_ms: u64, screen_off: bool) -> bool {
+        use crate::evdev_lite::{ABS_MT_POSITION_Y, ABS_Y, BTN_TOUCH, EV_ABS, EV_KEY};
+        if kind == EV_ABS && (code == ABS_MT_POSITION_Y || code == ABS_Y) {
+            self.cur_y = value;
+            return false;
+        }
+        if kind != EV_KEY || code != BTN_TOUCH {
+            return false;
+        }
+        if value == 1 {
+            self.down_at = now_ms;
+            self.down_y = self.cur_y;
+            return false;
+        }
+        if value != 0 || self.down_at == 0 || now_ms.saturating_sub(self.down_at) > TAP_MAX_MS {
+            self.down_at = 0;
+            return false;
+        }
+        self.down_at = 0;
+        let y = self.down_y;
+        let is_second = self.last_tap_at != 0 && now_ms.saturating_sub(self.last_tap_at) <= DOUBLE_TAP_MS;
+        if !is_second {
+            self.last_tap_at = now_ms;
+            self.last_tap_y = y;
+            return false;
+        }
+        let first_y = self.last_tap_y;
+        self.last_tap_at = 0;
+        screen_off || (y < STATUS_BAR_Y && first_y < STATUS_BAR_Y)
+    }
+}
+
 pub fn touch_activity() {
     LAST_ACTIVITY.store(mono_secs(), std::sync::atomic::Ordering::Relaxed);
 }
@@ -46,11 +100,19 @@ pub fn listen<F: Fn(Key) + Send + Sync + Clone + 'static>(on_key: F) {
     for mut dev in enumerate() {
         if !(dev.has_key(KEY_VOLUMEUP) || dev.has_key(KEY_VOLUMEDOWN) || dev.has_key(KEY_POWER)) {
             // Touchscreen and the rest: only note that the user is there
-            let _ = std::thread::Builder::new().name("touch-watch".into()).spawn(move || loop {
-                if dev.read_events().is_err() {
-                    return;
+            let on_key = on_key.clone();
+            let _ = std::thread::Builder::new().name("touch-watch".into()).spawn(move || {
+                let mut dt = DoubleTap::default();
+                loop {
+                    let Ok(events) = dev.read_events() else { return };
+                    touch_activity();
+                    for ev in events {
+                        let off = SCREEN_OFF.load(std::sync::atomic::Ordering::Relaxed);
+                        if dt.feed(ev.kind, ev.code, ev.value, mono_ms(), off) {
+                            on_key(Key::Power);
+                        }
+                    }
                 }
-                touch_activity();
             });
             continue;
         }
@@ -125,3 +187,42 @@ pub fn listen<F: Fn(Key) + Send + Sync + Clone + 'static>(on_key: F) {
 
 #[cfg(not(feature = "native"))]
 pub fn listen<F: Fn(Key) + Send + Sync + Clone + 'static>(_on_key: F) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evdev_lite::{ABS_MT_POSITION_Y, BTN_TOUCH, EV_ABS, EV_KEY};
+
+    fn tap(d: &mut DoubleTap, y: i32, down: u64, up: u64, off: bool) -> bool {
+        d.feed(EV_ABS, ABS_MT_POSITION_Y, y, down, off);
+        d.feed(EV_KEY, BTN_TOUCH, 1, down, off);
+        d.feed(EV_KEY, BTN_TOUCH, 0, up, off)
+    }
+
+    #[test]
+    fn wakes_anywhere_when_off() {
+        let mut d = DoubleTap::default();
+        assert!(!tap(&mut d, 1200, 1000, 1080, true));
+        assert!(tap(&mut d, 1200, 1300, 1380, true));
+    }
+
+    #[test]
+    fn sleeps_only_on_status_bar_when_on() {
+        let mut d = DoubleTap::default();
+        assert!(!tap(&mut d, 1200, 1000, 1080, false));
+        assert!(!tap(&mut d, 1200, 1300, 1380, false));
+        let mut d = DoubleTap::default();
+        assert!(!tap(&mut d, 60, 1000, 1080, false));
+        assert!(tap(&mut d, 70, 1300, 1380, false));
+    }
+
+    #[test]
+    fn slow_gap_or_long_press_is_not_double() {
+        let mut d = DoubleTap::default();
+        assert!(!tap(&mut d, 60, 1000, 1080, false));
+        assert!(!tap(&mut d, 60, 2000, 2080, false));
+        let mut d = DoubleTap::default();
+        assert!(!tap(&mut d, 60, 1000, 1080, false));
+        assert!(!tap(&mut d, 60, 1300, 1900, false));
+    }
+}
