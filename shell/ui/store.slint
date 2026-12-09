@@ -2,7 +2,7 @@
 // for touch, the Cheip apps (each with its page and version). Every size
 // follows the window width (any screen)
 import { Theme } from "theme.slint";
-import { StoreG, StoreItem, Shell } from "data.slint";
+import { StoreG, StoreItem, Shell, Sys } from "data.slint";
 import { Icon, Icons, StatusBar, Title, PillButton, Segmented, EmptyState, Field, AppGear, CheipLoader } from "components.slint";
 
 // The app's picture: its icon, or the system glyph on a tinted tile
@@ -15,7 +15,7 @@ component AppTile inherits Rectangle {
     background: root.item.has-icon ? transparent : (root.item.glyph != "" ? Theme.primary-container : Theme.container-high);
     if root.item.has-icon: Image { width: parent.width; height: parent.height; source: root.item.icon; image-fit: cover; }
     if !root.item.has-icon: Icon {
-        d: root.item.glyph != "" ? root.item.glyph : Icons.android-f;
+        d: root.item.glyph != "" ? root.item.glyph : Sys.arch-session ? Icons.code-f : Icons.android-f;
         size: root.size * 0.5;
         tint: root.item.glyph != "" ? Theme.on-primary-container : Theme.on-surface-variant;
     }
@@ -134,7 +134,11 @@ component AppPage inherits Rectangle {
                     Image { width: parent.width; height: parent.height; source: img; image-fit: cover; }
                 }
             }
-            Text { text: "About this app"; color: Theme.on-surface; font-family: Theme.body; font-size: 17px; font-weight: 600; }
+            if Sys.arch-session && StoreG.detail.category == "AUR": PillButton {
+                label: "View PKGBUILD"; icon: Icons.code-f;
+                clicked => { StoreG.open-recipe(); }
+            }
+            Text { text: Sys.arch-session ? "Package details" : "About this app"; color: Theme.on-surface; font-family: Theme.body; font-size: 17px; font-weight: 600; }
             Text { text: StoreG.detail-desc; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 15px; wrap: word-wrap; }
         }
     }
@@ -356,4 +360,32 @@ export component StoreApp inherits Rectangle {
         width: root.cw; height: root.height;
         visible: self.x < root.width - 1px;
     }
+}
+
+export component ArchStoreApp inherits Rectangle {
+    background: Theme.surface;
+    init => { StoreG.refresh(); }
+    StatusBar { y: 0; width: parent.width; }
+    Title { x: 24px; y: 40px; text: "Packages"; }
+    Field {
+        x: 16px; y: 92px; width: parent.width - 32px; height: 48px;
+        placeholder: "Search Arch repositories and AUR";
+        text <=> StoreG.query;
+        edited(t) => { StoreG.search(t); }
+    }
+    Text {
+        x: 20px; y: 150px; width: parent.width - 40px; height: 24px;
+        text: StoreG.state;
+        color: Theme.on-surface-variant;
+        overflow: elide;
+    }
+    if StoreG.loading: CheipLoader {
+        x: (root.width - 40px) / 2; y: 198px; size: 40px;
+    }
+    if !StoreG.loading: Flickable {
+        x: 0; y: 184px; width: root.width; height: max(0px, root.height - 212px);
+        viewport-height: StoreG.results.length * 96px + 24px;
+        for it[i] in StoreG.results: AppRow { y: i * 96px; width: parent.width; item: it; }
+    }
+    if StoreG.detail-open: AppPage { width: root.width; height: root.height; }
 }

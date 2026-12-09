@@ -317,12 +317,43 @@ pub fn start(ui: &AppWindow) {
     // minutes after boot and the browser kept ready in standby held about
     // 400 MB with nothing open. Both start when you open them, Android ahead
     // of time only with "Ready at start" on
-    let _ = socket_now;
-    prewarm_android();
+    if crate::arch::enabled() {
+        if let Some(socket) = socket_now.filter(|_| std::env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("linuxkms"))) {
+            let _ = std::process::Command::new("dbus-update-activation-environment")
+                .args(["--systemd", &format!("WAYLAND_DISPLAY={socket}"), "XDG_CURRENT_DESKTOP=Cheip", "XDG_SESSION_TYPE=wayland"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn().map(|mut child| crate::bg(move || { let _ = child.wait(); }));
+        }
+    } else {
+        prewarm_android();
+    }
     let g = ui.global::<Shell>();
     #[cfg(feature = "device")]
     i_slint_backend_linuxkms::set_touch_hook(touch_hook);
+    if crate::arch::enabled() {
+        #[cfg(feature = "device")]
+        {
+            i_slint_backend_linuxkms::set_key_hook(hardware_key);
+            i_slint_backend_linuxkms::set_activity_hook(crate::keys::touch_activity);
+        }
+        g.on_wl_pointer(|kind, button, x, y| {
+            #[cfg(feature = "device")]
+            if i_slint_backend_linuxkms::is_touch_dispatch() { return; }
+            let button = (kind != 0 && button != 0).then_some((button as u32, kind == 1));
+            send_shown(|id| ToWl::Pointer { id, x: x as f64, y: y as f64, button });
+        });
+        g.on_wl_scroll(|x, y, dx, dy| {
+            send_shown(|id| ToWl::Scroll { id, x: x as f64, y: y as f64, dx: -dx as f64, dy: -dy as f64 });
+        });
+    }
     g.on_wl_touch(|kind, slot, x, y| {
+        if crate::arch::enabled() {
+            #[cfg(feature = "device")]
+            if !i_slint_backend_linuxkms::is_touch_dispatch() { return; }
+            #[cfg(not(feature = "device"))]
+            return;
+        }
         if kind == 2 {
             LAST_TAP.with(|t| t.set(Some(std::time::Instant::now())));
             // a field that already had the focus before the tap (a terminal
@@ -332,7 +363,7 @@ pub fn start(ui: &AppWindow) {
                 let id = ui.global::<Shell>().get_app_id().to_lowercase();
                 ["console", "kgx", "terminal", "term"].iter().any(|t| id.contains(t))
             }).unwrap_or(false);
-            if KB_WANT.with(|k| k.get()) || term {
+            if !crate::arch::enabled() && (KB_WANT.with(|k| k.get()) || term) {
                 if let Some(ui) = crate::controller::ui_handle() {
                     let g = ui.global::<Shell>();
                     if g.get_wl_app() && g.get_app_open() && !g.get_wl_kb() {
@@ -366,6 +397,33 @@ pub fn start(ui: &AppWindow) {
     });
 }
 
+#[cfg(feature = "device")]
+fn hardware_key(code: u32, pressed: bool) -> bool {
+    if matches!(code, 113..=115) {
+        // The device evdev listener already handles volume up and down.
+        if code == 113 && pressed {
+            if let Some(ui) = crate::controller::ui_handle() {
+                ui.global::<Shell>().invoke_output_mute();
+            }
+        }
+        return true;
+    }
+    thread_local! {
+        static FORWARDED: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
+    }
+    let send_key = if pressed {
+        let shown = WL.with(|w| w.borrow().shown.is_some());
+        if shown { FORWARDED.with_borrow_mut(|keys| keys.insert(code)); }
+        shown
+    } else {
+        FORWARDED.with_borrow_mut(|keys| keys.remove(&code))
+    };
+    if send_key {
+        send(ToWl::HardwareKey { code, pressed });
+    }
+    send_key
+}
+
 fn send(m: ToWl) {
     WL.with(|w| {
         if let Some(h) = &w.borrow().handle {
@@ -390,17 +448,19 @@ fn on_event(ui: &AppWindow, ev: ToUi) {
                 let mut w = w.borrow_mut();
                 // which shell app this window belongs to
                 let lower = app_id.to_lowercase();
-                let app = APPS
+                let installer = w.pending.as_deref().filter(|id| *id == "arch-packages");
+                let arch_app = crate::arch::enabled().then(|| crate::linux_apps::matches_app_id(&lower)).flatten();
+                let app = installer.map(str::to_owned).or(arch_app).or_else(|| APPS
                     .iter()
                     .find(|(_, _, a)| lower.contains(a))
                     .map(|(s, _, _)| s.to_string())
-                    .or_else(|| lower.strip_prefix("waydroid.").map(|p| p.to_string()))
-                    .or_else(|| crate::linux_apps::matches_app_id(&lower))
+                    .or_else(|| (!crate::arch::enabled()).then(|| lower.strip_prefix("waydroid.").map(str::to_owned)).flatten())
+                    .or_else(|| crate::linux_apps::matches_app_id(&lower)))
                     // a window with no app_id while the browser was started
                     // in the background is the browser, not the app being
                     // opened (0.5.6: K-9 Mail showed the browser)
                     .or_else(|| if lower.is_empty() { PRELOAD.lock().ok().and_then(|mut p| p.take()).map(|a| a.to_string()) } else { None })
-                    .or_else(|| w.pending.clone().filter(|p| lower.is_empty() || !p.contains('.') || lower.contains(&p.to_lowercase())));
+                    .or_else(|| w.pending.clone().filter(|p| lower.is_empty() || crate::arch::enabled() || !p.contains('.') || lower.contains(&p.to_lowercase())));
                 if let Some(app) = app {
                     if !w.windows.contains_key(&app) {
                         w.windows.insert(app.clone(), id);
@@ -563,6 +623,7 @@ fn on_event(ui: &AppWindow, ev: ToUi) {
         // by itself (YouTube, search pages) opened the keyboard over half the
         // screen as soon as the browser opened (04/12)
         ToUi::Keyboard(on) => {
+            if crate::arch::enabled() { return; }
             KB_WANT.with(|k| k.set(on));
             let tapped = LAST_TAP.with(|t| t.get().map(|t| t.elapsed() < std::time::Duration::from_millis(3000)).unwrap_or(false));
             if g.get_wl_app() && g.get_app_open() && (!on || tapped) {
@@ -625,6 +686,24 @@ fn on_event(ui: &AppWindow, ev: ToUi) {
     }
 }
 
+thread_local! {
+    static INSTALL_TERMINAL: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+pub fn launch_terminal(ui: &AppWindow, program: &str, args: &[String]) {
+    if WL.with(|w| w.borrow().windows.contains_key("arch-packages") || w.borrow().pending.as_deref() == Some("arch-packages")) {
+        crate::controller::toast(ui, "Finish the current package installation first");
+        return;
+    }
+    if WL.with(|w| w.borrow().handle.is_none()) {
+        crate::controller::toast(ui, "The Wayland compositor is unavailable");
+        return;
+    }
+    INSTALL_TERMINAL.with(|command| *command.borrow_mut() = Some(std::iter::once(program.to_string()).chain(args.iter().cloned()).collect()));
+    let size = ui.window().size().to_logical(ui.window().scale_factor());
+    ui.global::<Shell>().invoke_open_app("arch-packages".into(), size.width / 2.0, size.height / 2.0, 56.0);
+}
+
 /// The shell opens `app`: show its window, start it if it isn't running
 pub fn open(ui: &AppWindow, app: &str, android: bool) {
     let g = ui.global::<Shell>();
@@ -633,8 +712,14 @@ pub fn open(ui: &AppWindow, app: &str, android: bool) {
         crate::ctl_browser::wake();
     }
     // a Linux app from the Store: its desktop file says how to start it
-    let linux = if app.starts_with("linux.") { crate::linux_apps::command(app) } else { None };
-    let prog = if android && android_ready() { Some("waydroid") } else if linux.is_some() { Some("") } else { program(app) };
+    let linux = if app == "arch-packages" {
+        INSTALL_TERMINAL.with(|command| command.borrow_mut().take())
+    } else if app.starts_with("linux.") {
+        crate::linux_apps::command(app)
+    } else {
+        None
+    };
+    let prog = if app == "arch-packages" { Some("") } else if android && android_ready() { Some("waydroid") } else if linux.is_some() { Some("") } else { program(app) };
     let Some(prog) = prog else {
         // a system app: the outside app (if one was shown) goes to the background
         hide(ui);
@@ -700,6 +785,7 @@ pub fn open(ui: &AppWindow, app: &str, android: bool) {
             }
             match &linux {
                 Some(argv) => spawn_app(app, &argv[0], &argv[1..], &socket),
+                None if app == "arch-packages" => {},
                 None => spawn_app(app, prog, &[], &socket),
             }
         }
@@ -970,12 +1056,14 @@ fn spawn_app(app: &str, prog: &str, args: &[String], socket: &str) {
         if BROWSER_STANDBY.swap(false, Ordering::Relaxed) {
             c.env("CHEIP_WEB_STANDBY", "1");
         }
-    } else if GPU_IMPORT.load(Ordering::Relaxed) {
+    } else if crate::arch::enabled() && !GPU_IMPORT.load(Ordering::Relaxed) {
+        c.env("GSK_RENDERER", "cairo");
+    } else if GPU_IMPORT.load(Ordering::Relaxed) && !crate::arch::enabled() {
         // Linux apps (GTK 4) draw with GL like the browser does: scrolling,
         // menus and animations on the GPU instead of the 1.2 GHz CPU, the
         // buffers handed over without a copy. No Vulkan on the Adreno 305
         c.env("GDK_DISABLE", "vulkan").env("GSK_RENDERER", "gl").env("CHEIP_WL_GPU", "1");
-    } else {
+    } else if !crate::arch::enabled() {
         c.env("GSK_RENDERER", "cairo").env("GDK_DISABLE", "gl,vulkan");
     }
     // open and save with the Cheip OS picker (system/portal), not GTK's own
@@ -996,12 +1084,28 @@ fn spawn_app(app: &str, prog: &str, args: &[String], socket: &str) {
             // An app that dies at start must not leave "Opening…" on
             // screen: back to the home, after a few seconds
             let app_s = app.to_string();
+            let prog_is_direct = prog != "gio";
             std::thread::spawn(move || {
                 let t = std::time::Instant::now();
                 let quick = match child.wait() {
-                    Ok(_) => t.elapsed() < std::time::Duration::from_secs(30),
+                    Ok(status) => t.elapsed() < std::time::Duration::from_secs(30) && (prog_is_direct || !status.success()),
                     Err(_) => false,
                 };
+                PIDS.lock().unwrap_or_else(|err| err.into_inner()).retain(|(_, pid)| *pid != child.id());
+                if app_s == "arch-packages" {
+                    let _ = slint::invoke_from_event_loop(|| {
+                        WL.with(|w| {
+                            let mut w = w.borrow_mut();
+                            if w.pending.as_deref() == Some("arch-packages") {
+                                w.pending = None;
+                            }
+                        });
+                        crate::linux_apps::refresh_entries();
+                        if let (Some(ui), Some(state)) = (crate::controller::ui_handle(), crate::controller::shared()) {
+                            crate::controller::push_apps(&ui, &state.borrow());
+                        }
+                    });
+                }
                 if quick {
                     eprintln!("wayland: {app_s} closed at start");
                     let _ = slint::invoke_from_event_loop(move || {
@@ -1028,6 +1132,7 @@ static BG_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 /// An outside app in the background is paused (no CPU at all, no battery);
 /// it goes on exactly where it was when shown again
 fn pause_app(app: &str, stop: bool) {
+    if crate::arch::enabled() { return; }
     let pids: Vec<u32> = PIDS.lock().map(|p| p.iter().filter(|(a, _)| a == app).map(|(_, pid)| *pid).collect()).unwrap_or_default();
     for pid in pids {
         let sig = if stop { "-STOP" } else { "-CONT" };
@@ -1042,6 +1147,12 @@ pub fn app_pids() -> Vec<(String, u32)> {
 }
 
 pub fn kill_app(app: &str) {
+    if crate::arch::enabled() {
+        if let Some(id) = WL.with(|w| w.borrow().windows.get(app).copied()) {
+            send(ToWl::Close { id });
+            return;
+        }
+    }
     pause_app(app, false);
     let mut pids = PIDS.lock().unwrap_or_else(|e| e.into_inner());
     pids.retain(|(a, pid)| {

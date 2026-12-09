@@ -7,7 +7,7 @@ use crate::system as sys;
 use crate::update;
 use crate::*;
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -264,7 +264,7 @@ impl State {
     fn new(store: Store, now: NaiveDateTime, live: bool) -> Self {
         let today = now.date();
         let wifi = if live { sys::has_wifi() && sys::wifi_on() } else { true };
-        State {
+        let mut state = State {
             store,
             live,
             today,
@@ -309,7 +309,11 @@ impl State {
             entries: Vec::new(),
             scroll_gen: 0,
             fx: Default::default(),
+        };
+        if crate::arch::enabled() {
+            state.toggles.retain(|tile| !matches!(tile.id, "dati" | "gps" | "android" | "alarm"));
         }
+        state
     }
 
     pub fn toggle_on(&self, id: &str) -> bool {
@@ -509,6 +513,11 @@ fn show_hud(ui: &AppWindow, st: &mut State) {
 }
 
 fn volume_step(ui: &AppWindow, st: &mut State, dir: i32) {
+    #[cfg(feature = "native")]
+    if crate::arch::enabled() {
+        crate::arch::volume_step(dir);
+        return;
+    }
     let sys = ui.global::<Sys>();
     let media = media_active(ui);
     sys.set_media_active(media);
@@ -605,6 +614,10 @@ thread_local! {
 /// Two volumes like Android: ring and system sounds, and media. The
 /// hardware is set to the louder one, each stream plays at its share of it
 pub fn apply_volumes(ui: &AppWindow) {
+    if crate::arch::enabled() {
+        crate::player::set_media_gain(1.0);
+        return;
+    }
     let sys = ui.global::<Sys>();
     // the hardware follows the media volume: the browser, Android and Linux
     // apps play straight through it, so with the ring volume higher their
@@ -624,6 +637,10 @@ pub fn apply_volumes(ui: &AppWindow) {
 pub fn play_system(sound: crate::feedback::Sound, v: f32) {
     let v = v.clamp(0.0, 1.0);
     if v <= 0.001 {
+        return;
+    }
+    if crate::arch::enabled() {
+        crate::feedback::play(sound, v);
         return;
     }
     let mut hw = HW_LEVEL.with(|h| h.get());
@@ -723,13 +740,21 @@ pub fn on_key(k: crate::keys::Key) {
                 return;
             }
             if s.screen_off {
-                s.screen_off = false;
-                ui.global::<Shell>().set_screen_off(false);
-                crate::keys::SCREEN_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
-                crate::ctl_bright::screen_on();
-                if s.live { sys::set_screen(true); }
+                if crate::arch::enabled() {
+                    set_arch_screen(&ui, &mut s, true);
+                } else {
+                    s.screen_off = false;
+                    ui.global::<Shell>().set_screen_off(false);
+                    crate::keys::SCREEN_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+                    crate::ctl_bright::screen_on();
+                    if s.live { sys::set_screen(true); }
+                }
             }
             ui.global::<Shell>().set_power_menu(true);
+        }
+        crate::keys::Key::Power if crate::arch::enabled() => {
+            let on = s.screen_off;
+            set_arch_screen(&ui, &mut s, on);
         }
         crate::keys::Key::Power => {
             // Durante uno squillo il tasto accensione silenzia, come sui telefoni veri
@@ -835,6 +860,25 @@ pub fn on_key(k: crate::keys::Key) {
                 STANDBY.with(|x| *x.borrow_mut() = None);
             }
         }
+    }
+}
+
+fn set_arch_screen(ui: &AppWindow, st: &mut State, on: bool) {
+    st.screen_off = !on;
+    crate::keys::SCREEN_OFF.store(!on, std::sync::atomic::Ordering::Relaxed);
+    let shell = ui.global::<Shell>();
+    shell.set_screen_off(!on);
+    shell.set_controls_open(false);
+    shell.set_output_open(false);
+    shell.set_power_menu(false);
+    if on {
+        crate::keys::touch_activity();
+        crate::ctl_bright::screen_on();
+    }
+    if st.live {
+        sys::set_screen(on);
+        #[cfg(feature = "native")]
+        crate::ctl_wl::screen(ui, on);
     }
 }
 
@@ -1181,7 +1225,7 @@ fn read_hw(last_ticks: &mut Option<u64>, secs: f32, waydroid_tick: bool, prev: &
         has_wifi: sys::has_wifi(),
         wifi_connected: sys::wifi_connected(),
         wifi_level: if sys::wifi_connected() { sys::wifi_level() } else { 0 },
-        has_cell: sys::has_cell(),
+        has_cell: !crate::arch::enabled() && sys::has_cell(),
         bt_connected: sys::bt_connected(),
         diag: sys::diag_line(cpu),
         mem: (used, total),
@@ -1334,21 +1378,20 @@ fn android_slow_round() {
 
 /// Starts the background reader (call once, on the phone)
 pub fn start_hw_thread() {
-    let _ = std::thread::Builder::new().name("hw-slow".into()).spawn(|| loop {
-        let _ = std::panic::catch_unwind(slow_round);
-        std::thread::sleep(std::time::Duration::from_secs(30));
-    });
-    fn slow_round() {
-        android_slow_round();
+    if !crate::arch::enabled() {
+        let _ = std::thread::Builder::new().name("hw-slow".into()).spawn(|| loop {
+            let _ = std::panic::catch_unwind(android_slow_round);
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        });
+        // the modem on its own, often: the SIM PIN screen must come up right
+        // after the start, not half a minute later
+        let _ = std::thread::Builder::new().name("modem".into()).spawn(|| loop {
+            if let Ok(modem) = std::panic::catch_unwind(crate::modem::status) {
+                SLOW.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(modem);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(6));
+        });
     }
-    // the modem on its own, often: the SIM PIN screen must come up right
-    // after the start, not half a minute later
-    let _ = std::thread::Builder::new().name("modem".into()).spawn(|| loop {
-        if let Ok(modem) = std::panic::catch_unwind(crate::modem::status) {
-            SLOW.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(modem);
-        }
-        std::thread::sleep(std::time::Duration::from_secs(6));
-    });
     let _ = std::thread::Builder::new().name("hw-reader".into()).spawn(|| {
         let mut ticks = None;
         let mut n: u32 = 0;
@@ -1371,7 +1414,11 @@ pub fn start_hw_thread() {
             HW_STAMP.store(crate::keys::mono_secs(), std::sync::atomic::Ordering::Relaxed);
             n += 1;
             // screen off: a reading every 30 s is plenty and lets the CPU sleep
-            let off = std::path::Path::new("/run/cheip-screen-off").exists();
+            let off = if crate::arch::enabled() {
+                crate::keys::SCREEN_OFF.load(std::sync::atomic::Ordering::Relaxed)
+            } else {
+                std::path::Path::new("/run/cheip-screen-off").exists()
+            };
             std::thread::sleep(std::time::Duration::from_secs(if off { 30 } else { 5 }));
         }
     });
@@ -1778,7 +1825,7 @@ fn push_hw(ui: &AppWindow) {
     }
     s.set_mem_used(hw.mem.0);
     s.set_mem_total(hw.mem.1);
-    crate::ctl_mem::pressure(hw.mem.0, hw.mem.1);
+    if !crate::arch::enabled() { crate::ctl_mem::pressure(hw.mem.0, hw.mem.1); }
     #[cfg(feature = "native")]
     crate::ctl_wl::gpu_pressure();
     // the helper's screen flag must match the screen: an "off" that finished
@@ -1787,11 +1834,14 @@ fn push_hw(ui: &AppWindow) {
     {
         let off = ui.global::<Shell>().get_screen_off();
         let flag = std::path::Path::new("/run/cheip-screen-off").exists();
-        if off != flag {
+        if !crate::arch::enabled() && off != flag {
             std::thread::spawn(move || {
                 sys::helper(&["ui", if off { "off" } else { "on" }]);
             });
         }
+    }
+    if crate::arch::enabled() {
+        return;
     }
     s.set_mem_android(hw.mem_android);
     {
@@ -1959,16 +2009,18 @@ pub fn set_demo_android(v: Vec<(String, String)>) {
 pub fn catalog() -> Vec<(String, String, bool, Option<PathBuf>)> {
     let mut v: Vec<_> = SYSTEM_APPS
         .iter()
-        .filter(|(id, _, _)| !removed(id))
+        .filter(|(id, _, _)| crate::arch::app_enabled(id) && (crate::arch::enabled() || !removed(id)))
         .map(|(id, n, _)| (id.to_string(), n.to_string(), false, None))
         .collect();
-    DEMO_ANDROID.with(|d| {
-        for (id, n) in d.borrow().iter() {
-            v.push((id.clone(), n.clone(), true, None));
+    if !crate::arch::enabled() {
+        DEMO_ANDROID.with(|d| {
+            for (id, n) in d.borrow().iter() {
+                v.push((id.clone(), n.clone(), true, None));
+            }
+        });
+        for (pkg, name, icon) in sys::android_apps() {
+            v.push((pkg, name, true, icon));
         }
-    });
-    for (pkg, name, icon) in sys::android_apps() {
-        v.push((pkg, name, true, icon));
     }
     for (id, name, icon) in crate::linux_apps::installed_apps() {
         v.push((id, name, false, icon));
@@ -2348,7 +2400,7 @@ pub const WIDGET_KINDS: [&str; 8] = ["ram", "bat", "disk", "weather", "music", "
 
 pub fn widgets_of(st: &State) -> Vec<String> {
     if let Some(v) = st.store.data.prefs.get("widgets") {
-        return v.split(',').filter(|k| WIDGET_KINDS.contains(k)).map(String::from).take(4).collect();
+        return v.split(',').filter(|k| WIDGET_KINDS.contains(k) && crate::arch::widget_enabled(k)).map(String::from).take(4).collect();
     }
     let on = |k: &str, def: bool| st.store.data.prefs.get(&format!("p_w_{k}")).map(|v| v != "0").unwrap_or(def);
     let mut v: Vec<String> = Vec::new();
@@ -2357,7 +2409,7 @@ pub fn widgets_of(st: &State) -> Vec<String> {
             v.push(k.to_string());
         }
     }
-    if on("weather", false) {
+    if crate::arch::widget_enabled("weather") && on("weather", false) {
         v.insert(0, "weather".into());
     }
     v.truncate(4);
@@ -2399,7 +2451,7 @@ pub fn push_all(ui: &AppWindow, st: &State) {
     push_calendar(ui, st);
     push_notes(ui, st);
     push_notifs(ui, st);
-    crate::ctl_comm::push(ui, st);
+    if !crate::arch::enabled() { crate::ctl_comm::push(ui, st); }
     crate::ctl_web::push(ui, st);
     crate::ctl_files::push(ui, st);
 }
@@ -2532,6 +2584,10 @@ fn install_update(ui: &AppWindow, live: bool) {
 fn set_pref_ui(ui: &AppWindow, k: &str, v: i32) {
     let s = ui.global::<Sys>();
     match k {
+        "wake_status_only" => {
+            s.set_wake_status_only(v != 0);
+            crate::keys::WAKE_STATUS_ONLY.store(v != 0, std::sync::atomic::Ordering::Relaxed);
+        }
         "notif_tone" => s.set_notif_tone(v),
         "snd_charge" => s.set_snd_charge(v != 0),
         "snd_lowbat" => s.set_snd_lowbat(v != 0),
@@ -2606,7 +2662,7 @@ fn screen_timeout_tick(ui: &AppWindow) {
     };
     // the screen stays on while an Android app opens (Android starting)
     #[cfg(feature = "native")]
-    if !busy && crate::ctl_wl::android_pending() {
+    if !crate::arch::enabled() && !busy && crate::ctl_wl::android_pending() {
         return;
     }
     // Detox night clock: the screen stays on, dim, with only the clock
@@ -2619,7 +2675,13 @@ fn screen_timeout_tick(ui: &AppWindow) {
 }
 
 pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Shared {
+    let arch = crate::arch::enabled();
     let st: Shared = Rc::new(RefCell::new(State::new(store, now, live)));
+    ui.global::<Sys>().set_arch_session(arch);
+    if arch {
+        ui.global::<Shell>().set_screen(ScreenId::Home);
+        ui.global::<Shell>().set_show_splash(false);
+    }
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     STATE.with(|s| *s.borrow_mut() = Some(st.clone()));
     {
@@ -2679,7 +2741,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
             g.set_first_dow(fd);
             g.set_days(nd);
             let done = shared().map(|st| st.borrow().store.data.prefs.contains_key("setup_done")).unwrap_or(true);
-            g.set_show(live && !done);
+            g.set_show(live && !arch && !done);
             let w = ui.as_weak();
             g.on_month_changed(move |y, m| {
                 let Some(ui) = w.upgrade() else { return };
@@ -2755,8 +2817,10 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         {
             let w = ui.as_weak();
             ui.global::<Sys>().on_preview_alarm(move |i| {
-                if let Some(ui) = w.upgrade() {
-                    play_system(crate::feedback::Sound::Alarm(i), ui.global::<Sys>().get_alarm_volume().max(0.2));
+                if !crate::arch::enabled() {
+                    if let Some(ui) = w.upgrade() {
+                        play_system(crate::feedback::Sound::Alarm(i), ui.global::<Sys>().get_alarm_volume().max(0.2));
+                    }
                 }
             });
         }
@@ -2847,8 +2911,10 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
             if let Some(b) = sys::brightness() {
                 s.set_brightness(b);
             }
-            if let Some(v) = sys::volume() {
-                s.set_volume(v);
+            if !arch {
+                if let Some(v) = sys::volume() {
+                    s.set_volume(v);
+                }
             }
         }
         s.set_update_state("Tap Check to look for updates".into());
@@ -2859,8 +2925,13 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         crate::ctl_wl::start(ui);
         #[cfg(feature = "native")]
         {
-            crate::ctl_store::load_prefs(&st.borrow().store.data.prefs);
-            crate::ctl_store::wire(ui);
+            if arch {
+                crate::arch_store::wire(ui);
+                crate::arch::wire_audio(ui);
+            } else {
+                crate::ctl_store::load_prefs(&st.borrow().store.data.prefs);
+                crate::ctl_store::wire(ui);
+            }
         }
         push_hw(ui);
         st.borrow_mut().entries = crate::files::list(&crate::files::home(), false);
@@ -3095,6 +3166,13 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
 
     // Shell
     let shell = ui.global::<Shell>();
+    // A direct KMS session already handles the same gestures in its evdev thread.
+    #[cfg(not(feature = "device"))]
+    shell.on_wake_double_tap(with!(ui, st, |ui, s| {
+        if crate::arch::enabled() && s.screen_off {
+            set_arch_screen(&ui, &mut s, true);
+        }
+    }));
     shell.on_open_app(with!(ui, st, |ui, s, id, x, y, size| {
         // a website from the home: the browser on that page
         if let Some(url) = crate::ctl_browser::shortcut_url(id.as_str()) {
@@ -3103,7 +3181,12 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
             ui.global::<Shell>().invoke_open_app("browser".into(), x, y, size);
             return;
         }
-        let Some((_, name, android, icon)) = catalog().into_iter().find(|(a, _, _, _)| a == id.as_str()) else { return };
+        let entry = if crate::arch::enabled() && id == "arch-packages" {
+            Some((id.to_string(), "Package installation".into(), false, None))
+        } else {
+            catalog().into_iter().find(|(app, _, _, _)| app == id.as_str())
+        };
+        let Some((_, name, android, icon)) = entry else { return };
         // the app's own icon on its splash (Android: from the APK)
         match icon.as_deref().and_then(|p| Image::load_from_path(p).ok()) {
             Some(img) => {
@@ -3292,7 +3375,8 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
             s.store.save();
         }));
         sysg.on_hero_toggle(with!(ui, st, |ui, s, kind| {
-            let mut v: Vec<String> = s.store.data.prefs.get("hero_items").map(|v| v.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_else(|| vec!["weather".into(), "alarm".into(), "ram".into()]);
+            if !crate::arch::widget_enabled(&kind) { return; }
+            let mut v: Vec<String> = ui.global::<Sys>().get_hero_items().iter().map(|item| item.to_string()).collect();
             if let Some(p) = v.iter().position(|x| x == kind.as_str()) {
                 v.remove(p);
             } else if v.len() < 3 {
@@ -3309,7 +3393,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
     }
     shell.on_widget_add(with!(ui, st, |ui, s, kind| {
         let mut v = widgets_of(&s);
-        if v.len() < 4 && !v.iter().any(|k| k == kind.as_str()) && WIDGET_KINDS.contains(&kind.as_str()) {
+        if v.len() < 4 && !v.iter().any(|k| k == kind.as_str()) && WIDGET_KINDS.contains(&kind.as_str()) && crate::arch::widget_enabled(&kind) {
             v.push(kind.to_string());
             save_widgets(&mut s, &v);
             ui.global::<Sys>().set_w_show(true);
@@ -3563,6 +3647,21 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         }
     }));
     shell.on_power_action(|id| {
+        if crate::arch::enabled() {
+            if id == "screen-off" {
+                if let (Some(ui), Some(st)) = (ui_handle(), shared()) {
+                    set_arch_screen(&ui, &mut st.borrow_mut(), false);
+                }
+            } else if matches!(id.as_str(), "off" | "reboot") {
+                let command = if id == "off" { "poweroff" } else { "reboot" };
+                crate::bg(move || {
+                    if !sys::run("systemctl", &[command]) {
+                        toast_any("The system declined the power action");
+                    }
+                });
+            }
+            return;
+        }
         match id.as_str() {
             // the dark screen with the wheel first, the helper off the UI
             // thread (it saves the boot files before the power goes)
@@ -3805,20 +3904,24 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
     // Fotocamera: in mainline i sensori dei Lumia non hanno driver
     ui.global::<Cam>().set_available(live && std::path::Path::new("/dev/video0").exists());
 
-    crate::ctl_comm::wire(ui, &st);
-    crate::ctl_comm::wire_sim(ui);
+    if !arch {
+        crate::ctl_comm::wire(ui, &st);
+        crate::ctl_comm::wire_sim(ui);
+    }
     crate::ctl_web::wire(ui, &st);
     crate::ctl_files::wire(ui, &st);
     crate::ctl_settings::wire(ui, &st);
-    crate::ctl_files::wire_apk(ui, &st);
+    if !arch { crate::ctl_files::wire_apk(ui, &st); }
     crate::ctl_style::wire(ui, &st);
     crate::ctl_clock::wire(ui, &st);
     crate::ctl_detox::wire(ui, &st);
     crate::ctl_games::wire(ui, &st);
     crate::ctl_appopts::wire(ui, &st);
-    crate::ctl_weather::wire(ui, &st);
-    #[cfg(feature = "native")]
-    crate::ctl_mail::wire(ui, &st);
+    if !arch {
+        crate::ctl_weather::wire(ui, &st);
+        #[cfg(feature = "native")]
+        crate::ctl_mail::wire(ui, &st);
+    }
     crate::ctl_audio::wire(ui, &st);
     #[cfg(feature = "native")]
     crate::ctl_browser::wire(ui);
@@ -3848,7 +3951,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
     // device tree settings on test (deep sleep, graphics overclock): ten
     // minutes up and they are kept; and a read only scan of the I2C buses
     // for the phone report (where the light sensor sits)
-    if st.borrow().live {
+    if st.borrow().live && !arch {
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(40));
             sys::helper(&["i2cscan"]);
@@ -3865,7 +3968,13 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         set_h24(h24);
         ui.global::<Sys>().set_h24_on(h24);
         let size = s.store.data.prefs.get("display_size").and_then(|v| v.parse().ok()).unwrap_or(1);
-        let timeout = s.store.data.prefs.get("screen_timeout").and_then(|v| v.parse().ok()).unwrap_or(1);
+        let timeout = s.store.data.prefs.get("screen_timeout").and_then(|v| v.parse().ok()).unwrap_or(if arch { 5 } else { 1 });
+        let wake_status_only = arch && s.store.data.prefs.get("p_wake_status_only").is_some_and(|value| value == "1");
+        ui.global::<Sys>().set_wake_status_only(wake_status_only);
+        crate::keys::WAKE_STATUS_ONLY.store(wake_status_only, std::sync::atomic::Ordering::Relaxed);
+        if arch {
+            ui.global::<Setup>().set_show(false);
+        }
         ui.global::<Sys>().set_screen_timeout(timeout);
         if s.store.data.prefs.get("noanim").map(|v| v == "1").unwrap_or(false) {
             set_lite_pref(ui, true);
@@ -3924,7 +4033,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         }
         sysg.set_w_hero(pf("w_hero").map(|v| v > 0.5).unwrap_or(false));
         if let Some(v) = s.store.data.prefs.get("hero_items") {
-            sysg.set_hero_items(model(v.split(',').filter(|x| !x.is_empty()).map(SharedString::from).collect()));
+            sysg.set_hero_items(model(v.split(',').filter(|x| !x.is_empty() && crate::arch::widget_enabled(x)).map(SharedString::from).collect()));
         }
         let rot = pf("autorotate").map(|v| v > 0.5).unwrap_or(false);
         sysg.set_auto_rotate(rot);
@@ -3947,8 +4056,12 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
                 sys::set_brightness(b);
             }
         }
+        if arch && s.store.data.prefs.get("hero_items").is_none() {
+            sysg.set_hero_items(model(vec!["ram".into(), "bat".into(), "calendar".into()]));
+        }
         let saved: Vec<(String, bool)> = ["dnd", "bt", "dati", "airplane", "gps"]
             .iter()
+            .filter(|id| !arch || !matches!(**id, "dati" | "gps"))
             .filter_map(|t| s.store.data.prefs.get(&format!("t_{t}")).map(|v| (t.to_string(), v == "1")))
             .collect();
         let live = s.live;
@@ -3981,6 +4094,8 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
                     _ => {}
                 }
             }
+        }
+        if live && !arch {
             // Sound output follows the Bluetooth headphones: they reconnect on
             // their own once trusted, so check every 15 s (bluetoothctl is cheap)
             std::thread::spawn(|| loop {
@@ -4060,7 +4175,7 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
         }
     }); }
     let plug = slint::Timer::default();
-    if live {
+    if live && !crate::arch::enabled() {
         start_plug_watch();
         let w = ui.as_weak();
         plug.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
@@ -4075,7 +4190,7 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
     }
     // OTA: look for an update 2 minutes after boot, then every 6 hours
     let ota = slint::Timer::default();
-    if live {
+    if live && !crate::arch::enabled() {
         let w = ui.as_weak();
         let n = std::cell::Cell::new(0u32);
         ota.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(120), move || {
@@ -4091,7 +4206,7 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
         });
     }
     let mut v = vec![clock, hw, plug, ota];
-    v.extend(crate::ctl_comm::timers(ui, st));
+    if !crate::arch::enabled() { v.extend(crate::ctl_comm::timers(ui, st)); }
     v.push(crate::ctl_files::timer(ui, st));
     v
 }

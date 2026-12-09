@@ -496,14 +496,14 @@ export component ClockApp inherits Rectangle {
         x: root.cx; width: parent.width - root.cx;
         y: root.top; height: parent.height - root.top - (root.land ? 0px : 80px);
         clip: true;
-        if Clock.tab == 0: AlarmsTab { }
+        if !Sys.arch-session && Clock.tab == 0: AlarmsTab { }
         if Clock.tab == 1: ClockTab { }
         if Clock.tab == 2: TimerTab { }
         if Clock.tab == 3: StopwatchTab { }
     }
     // City picker: add a world clock, or set the phone's own time zone
     if Clock.city-picking && Clock.city-mode != 2: CityPicker { }
-    NavBar {
+    if !Sys.arch-session: NavBar {
         visible: !Clock.city-picking;
         rail: root.land;
         x: 0;
@@ -516,6 +516,21 @@ export component ClockApp inherits Rectangle {
             { label: "Clock", icon: Icons.clock, icon-f: Icons.clock-f },
             { label: "Timer", icon: Icons.hourglass, icon-f: Icons.hourglass-f },
             { label: "Stopwatch", icon: Icons.timer, icon-f: Icons.timer-f },
+        ];
+    }
+    if Sys.arch-session: NavBar {
+        visible: !Clock.city-picking;
+        rail: root.land;
+        x: 0;
+        y: root.land ? 28px : parent.height - 80px;
+        height: root.land ? parent.height - 28px : 80px;
+        width: root.land ? 88px : parent.width;
+        selected: Clock.tab - 1;
+        picked(i) => { Clock.tab = i + 1; }
+        items: [
+            { label: "Clock", icon: Icons.clock, icon-f: Icons.clock-f },
+            { label: "Timer", icon: Icons.hourglass, icon-f: Icons.hourglass-f },
+            { label: "Stopwatch", icon: Icons.stopwatch, icon-f: Icons.stopwatch-f },
         ];
     }
 }

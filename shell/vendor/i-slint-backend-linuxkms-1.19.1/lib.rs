@@ -68,7 +68,7 @@ mod display;
 pub use display::set_runtime_rotation;
 pub use display::{frame_rate, hold_full_rate, note_input, panel_refresh_hz, set_frame_rate};
 #[cfg(target_os = "linux")]
-pub use calloop_backend::{set_clipboard_hook, set_touch_hook};
+pub use calloop_backend::{is_touch_dispatch, set_activity_hook, set_clipboard_hook, set_key_hook, set_touch_hook};
 
 #[cfg(target_os = "linux")]
 mod renderer {

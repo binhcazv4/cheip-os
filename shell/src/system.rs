@@ -800,6 +800,15 @@ pub fn android_booted() -> bool {
 }
 
 pub fn radio(kind: &str, on: bool) {
+    if crate::arch::enabled() && matches!(kind, "bluetooth" | "all" | "wwan") {
+        if kind == "all" {
+            radio("wifi", on);
+        }
+        if kind != "wwan" {
+            crate::bg(move || { run("bluetoothctl", &["power", if on { "on" } else { "off" }]); });
+        }
+        return;
+    }
     // NetworkManager per wifi e dati, rfkill per il bluetooth
     match kind {
         // off the UI thread: NetworkManager can take seconds to answer
@@ -1053,6 +1062,7 @@ pub fn is_android_system_app(pkg: &str) -> bool {
 }
 
 pub fn android_apps() -> Vec<(String, String, Option<PathBuf>)> {
+    if crate::arch::enabled() { return Vec::new(); }
     let mut out = Vec::new();
     let Some(home) = std::env::var_os("HOME") else { return out };
     let dir = Path::new(&home).join(".local/share/applications");

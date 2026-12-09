@@ -312,10 +312,10 @@ export component SettingsApp inherits Rectangle {
                 if Settings.query == "": VerticalLayout {
                     spacing: 2px;
                     Rectangle { height: 14px; }
-                    MainRow { first: true; icon: Icons.wifi-f; hue: 0; label: "Network & internet"; detail: !Sys.has-wifi ? "No Wi-Fi hardware found" : (Sys.wifi-on ? "Wi-Fi, mobile data" : "Wi-Fi off"); clicked => { Settings.open-page("network"); } }
+                    MainRow { first: true; icon: Icons.wifi-f; hue: 0; label: "Network & internet"; detail: !Sys.has-wifi ? "No Wi-Fi hardware found" : (Sys.wifi-on ? (Sys.arch-session ? "Wi-Fi on" : "Wi-Fi, mobile data") : "Wi-Fi off"); clicked => { Settings.open-page("network"); } }
                     MainRow { last: true; icon: Icons.devices; hue: 0; label: "Connected devices"; detail: "Bluetooth, USB file transfer"; clicked => { Settings.open-page("devices"); } }
                     Rectangle { height: 14px; }
-                    MainRow { first: true; icon: Icons.apps; hue: 1; label: "Apps"; detail: "Recent apps, all apps, Android"; clicked => { Settings.open-page("apps"); } }
+                    MainRow { first: true; icon: Icons.apps; hue: 1; label: "Apps"; detail: Sys.arch-session ? "Recent apps, all apps" : "Recent apps, all apps, Android"; clicked => { Settings.open-page("apps"); } }
                     MainRow { icon: Icons.bell-f; hue: 1; label: "Notifications"; detail: "Do Not Disturb"; clicked => { Settings.open-page("notifications"); } }
                     MainRow { icon: Icons.battery-f; hue: 1; label: "Battery"; detail: !Sys.has-battery ? "Level not available" : Sys.battery + "%" + (Sys.charging ? " · Charging" : ""); clicked => { Settings.open-page("battery"); } }
                     MainRow { last: true; icon: Icons.storage; hue: 1; label: "Storage"; detail: Settings.storage-used + " used of " + Settings.storage-total; clicked => { Settings.open-page("storage"); } }
@@ -325,13 +325,13 @@ export component SettingsApp inherits Rectangle {
                     MainRow { icon: Icons.palette-f; hue: 2; label: "Wallpaper & home"; detail: "Style, app names, widget, icons"; clicked => { Settings.open-page("style"); } }
                     MainRow { last: true; icon: Icons.a11y; hue: 2; label: "Accessibility"; detail: "Remove animations"; clicked => { Settings.open-page("a11y"); } }
                     Rectangle { height: 14px; }
-                    MainRow { first: true; icon: Icons.lock-f; hue: 0; label: "Security & lock screen"; detail: "PIN, pattern, lock screen shortcuts"; clicked => { Settings.open-page("security"); } }
-                    MainRow { last: true; icon: Icons.location-f; hue: 0; label: "Location"; detail: "GPS"; clicked => { Settings.open-page("location"); } }
+                    if !Sys.arch-session: MainRow { first: true; icon: Icons.lock-f; hue: 0; label: "Security & lock screen"; detail: "PIN, pattern, lock screen shortcuts"; clicked => { Settings.open-page("security"); } }
+                    if !Sys.arch-session: MainRow { last: true; icon: Icons.location-f; hue: 0; label: "Location"; detail: "GPS"; clicked => { Settings.open-page("location"); } }
                     Rectangle { height: 14px; }
-                    MainRow { first: true; icon: Icons.android-f; hue: 1; label: "Android apps"; detail: Sys.android-phase == "download" ? "Downloading" : Sys.android-phase == "setup" ? "Setting up" : Sys.android-phase == "starting" ? "Starting" : Sys.android-running ? "Running" : Sys.android-ready ? "Suspended" : "Not set up"; clicked => { Settings.open-page("android"); } }
+                    if !Sys.arch-session: MainRow { first: true; icon: Icons.android-f; hue: 1; label: "Android apps"; detail: Sys.android-phase == "download" ? "Downloading" : Sys.android-phase == "setup" ? "Setting up" : Sys.android-phase == "starting" ? "Starting" : Sys.android-running ? "Running" : Sys.android-ready ? "Suspended" : "Not set up"; clicked => { Settings.open-page("android"); } }
                     MainRow { icon: Icons.phone-device; hue: 1; label: "System"; detail: "Languages, time, reset"; clicked => { Settings.open-page("system"); } }
-                    MainRow { icon: Icons.update-f; hue: 1; label: "System update"; detail: Sys.update-available ? "Update available: " + Sys.update-version : "Cheip OS " + Sys.version; clicked => { Settings.open-page("update"); } }
-                    MainRow { last: true; icon: Icons.info-f; hue: 1; label: "About phone"; detail: Sys.model; clicked => { Settings.open-page("about"); } }
+                    if !Sys.arch-session: MainRow { icon: Icons.update-f; hue: 1; label: "System update"; detail: Sys.update-available ? "Update available: " + Sys.update-version : "Cheip OS " + Sys.version; clicked => { Settings.open-page("update"); } }
+                    MainRow { last: true; icon: Icons.info-f; hue: 1; label: Sys.arch-session ? "About this computer" : "About phone"; detail: Sys.model; clicked => { Settings.open-page("about"); } }
                 }
                 if Sys.demo && Settings.query == "": Header { text: "   Try it (demo only)"; }
                 if Sys.demo && Settings.query == "": MainRow { first: true; icon: Icons.phone-f; hue: 2; label: "Simulate incoming call"; detail: "Rings in 2 seconds"; clicked => { Shell.demo-call(); } }
@@ -431,9 +431,14 @@ export component SettingsApp inherits Rectangle {
         visible: self.x < root.width;
         animate x { duration: Theme.spatial; easing: Theme.ease; }
         title: "Sound & vibration";
+        if Sys.arch-session: MainRow {
+            first: true; last: true; icon: Icons.speaker-f; hue: 2; label: "Output volume";
+            detail: Sys.output-available ? round(Sys.output-volume * 100) + "%" : "Audio output unavailable";
+            clicked => { Shell.output-open = true; Shell.output-refresh(); }
+        }
         // ring mode: the same three as the volume panel, with their icons,
         // always showing what is on (no copy of the state inside)
-        HorizontalLayout {
+        if !Sys.arch-session: HorizontalLayout {
             height: 84px; spacing: 8px; padding-left: 16px; padding-right: 16px; padding-bottom: 8px;
             for m[i] in [{ t: "Ring", ic: Icons.bell-f }, { t: "Vibrate", ic: Icons.vibrate-f }, { t: "Silent", ic: Icons.bell-off-f }]: Rectangle {
                 horizontal-stretch: 1; min-width: 80px;
@@ -451,33 +456,33 @@ export component SettingsApp inherits Rectangle {
                 }
             }
         }
-        Header { text: "   Volume"; }
-        GroupItem {
+        if !Sys.arch-session: Header { text: "   Volume"; }
+        if !Sys.arch-session: GroupItem {
             first: true; height: 112px;
             Text { x: 20px; y: 14px; width: parent.width - 150px; overflow: elide; text: "Ring and notifications"; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; }
             Text { x: parent.width - 120px; y: 14px; width: 100px; horizontal-alignment: right; text: Sys.ringer == 0 ? round(Sys.volume * 100) + "%" : (Sys.ringer == 1 ? "Vibrate" : "Silent"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 14px; }
             Slider { x: 16px; y: 44px; width: parent.width - 32px; track: 48px; icon: Sys.ringer == 0 ? Icons.bell-f : (Sys.ringer == 1 ? Icons.vibrate-f : Icons.bell-off-f); value <=> Sys.volume; changed(v) => { Sys.volume-changed(v); } }
         }
-        GroupItem {
+        if !Sys.arch-session: GroupItem {
             height: 112px;
             Text { x: 20px; y: 14px; width: parent.width - 150px; overflow: elide; text: "Music, videos and apps"; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; }
             Text { x: parent.width - 100px; y: 14px; width: 80px; horizontal-alignment: right; text: round(Sys.media-volume * 100) + "%"; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 14px; }
             Slider { x: 16px; y: 44px; width: parent.width - 32px; track: 48px; icon: Icons.music-f; value <=> Sys.media-volume; changed(v) => { Sys.media-volume-changed(v); } }
         }
-        GroupItem {
+        if !Sys.arch-session: GroupItem {
             last: true; height: 112px;
             Text { x: 20px; y: 14px; width: parent.width - 150px; overflow: elide; text: "Alarms and timers"; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; }
             Text { x: parent.width - 100px; y: 14px; width: 80px; horizontal-alignment: right; text: round(Sys.alarm-volume * 100) + "%"; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 14px; }
             Slider { x: 16px; y: 44px; width: parent.width - 32px; track: 48px; icon: Icons.alarm-f; value <=> Sys.alarm-volume; changed(v) => { Sys.pref("alarm_vol", round(v * 100)); } }
         }
-        Header { text: "   Alarm sound"; }
-        for r[i] in ["Sunrise", "Bells", "Wake up"]: RadioRow {
+        if !Sys.arch-session: Header { text: "   Alarm sound"; }
+        for r[i] in (Sys.arch-session ? [] : ["Sunrise", "Bells", "Wake up"]): RadioRow {
             first: i == 0; last: i == 2;
             label: r; on: Sys.alarm-tone == i;
             clicked => { Sys.alarm-tone = i; Sys.pref("alarm_tone", i); Sys.preview-alarm(i); }
         }
-        Header { text: "   Phone ringtone"; }
-        for r[i] in ["Lakeside", "Overtake", "Lumen"]: RadioRow {
+        if !Sys.arch-session: Header { text: "   Phone ringtone"; }
+        for r[i] in (Sys.arch-session ? [] : ["Lakeside", "Overtake", "Lumen"]): RadioRow {
             first: i == 0; last: i == 2;
             label: r; on: Sys.ringtone == i;
             clicked => { Sys.set-ringtone(i); }
@@ -492,7 +497,7 @@ export component SettingsApp inherits Rectangle {
         SwitchItem { first: true; label: "Vibrate when ringing"; detail: "Also vibrate for calls"; on: Sys.vibrate-on-ring; toggled(v) => { Sys.vibrate-on-ring = v; Sys.pref("vibrate_ring", v ? 1 : 0); } }
         SwitchItem { label: "Charging sound"; detail: "When you plug in the charger"; on: Sys.snd-charge; toggled(v) => { Sys.pref("snd_charge", v ? 1 : 0); } }
         SwitchItem { label: "Low battery alert"; detail: "A sound with the low battery warning"; on: Sys.snd-lowbat; toggled(v) => { Sys.pref("snd_lowbat", v ? 1 : 0); } }
-        SwitchItem { label: "Screen lock sound"; detail: "Power key on and off"; on: Sys.snd-lock; toggled(v) => { Sys.pref("snd_lock", v ? 1 : 0); } }
+        if !Sys.arch-session: SwitchItem { label: "Screen lock sound"; detail: "Power key on and off"; on: Sys.snd-lock; toggled(v) => { Sys.pref("snd_lock", v ? 1 : 0); } }
         SwitchItem { last: true; label: "Touch vibration"; detail: "A light buzz on buttons and switches"; on: Sys.touch-vib; toggled(v) => { Sys.touch-vib = v; Sys.pref("touchvib", v ? 1 : 0); } }
     }
 
@@ -535,6 +540,19 @@ export component SettingsApp inherits Rectangle {
         RadioRow { first: true; label: "3-button navigation"; on: Sys.nav-buttons; clicked => { Sys.pref("nav_buttons", 1); } }
         RadioRow { label: "Gesture navigation"; on: !Sys.nav-buttons; clicked => { Sys.pref("nav_buttons", 0); } }
         MainRow { last: true; icon: Icons.gesture-f; hue: 3; label: "Gestures"; detail: "What pressing power twice opens"; clicked => { Settings.row-clicked("nav:gestures"); } }
+        if Sys.arch-session: Header { text: "   Double-tap to wake"; }
+        if Sys.arch-session: RadioRow {
+            first: true; label: "Anywhere on screen"; on: !Sys.wake-status-only;
+            clicked => { Sys.pref("wake_status_only", 0); }
+        }
+        if Sys.arch-session: RadioRow {
+            last: true; label: "Status bar area"; on: Sys.wake-status-only;
+            clicked => { Sys.pref("wake_status_only", 1); }
+        }
+        if Sys.arch-session: MainRow {
+            last: true; icon: Icons.power-f; hue: 2; label: "Turn off screen";
+            clicked => { Shell.power-action("screen-off"); }
+        }
         Header { text: "   Screen timeout"; }
         for r[i] in ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes", "Never"]: RadioRow {
             first: i == 0; last: i == 5;
@@ -713,7 +731,7 @@ export component SettingsApp inherits Rectangle {
         }
         Header { text: "   Memory"; }
         InfoItem { first: true; label: "Memory (RAM)"; value: Sys.mem-used + " of " + Sys.mem-total + " MB in use"; }
-        InfoItem { last: true; label: "Android apps"; value: Sys.mem-android + " MB"; }
+        if !Sys.arch-session: InfoItem { last: true; label: "Android apps"; value: Sys.mem-android + " MB"; }
     }
 
     ap := Page {
@@ -827,7 +845,7 @@ export component SettingsApp inherits Rectangle {
         HorizontalLayout {
             alignment: center; spacing: 10px; height: 64px; padding-bottom: 14px;
             PillButton { label: "Open"; icon: Icons.play-f; solid: true; clicked => { Shell.open-app(Settings.info-id, root.width / 2 - 28px, 300px, 56px); } }
-            if Settings.info-android || Settings.info-kind == "Linux app": PillButton { label: "Uninstall"; icon: Icons.trash; active: true; clicked => { Shell.uninstall(Settings.info-id); } }
+            if !Sys.arch-session && (Settings.info-android || Settings.info-kind == "Linux app"): PillButton { label: "Uninstall"; icon: Icons.trash; active: true; clicked => { Shell.uninstall(Settings.info-id); } }
         }
         InfoItem { first: true; label: "Storage"; value: Settings.info-android ? "Managed by Android" : Settings.info-kind == "Linux app" ? "Installed from the Linux repositories" : "Part of Cheip OS"; }
         InfoItem { last: true; label: "Version"; value: Settings.info-android ? "From Android" : Settings.info-kind == "Linux app" ? "Updated with the system" : Sys.version; }

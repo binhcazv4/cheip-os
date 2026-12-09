@@ -273,6 +273,9 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
             // Cheip OS: frame pacing goes to the full rate on any input
             if matches!(event, input::Event::Touch(_) | input::Event::Pointer(_) | input::Event::Keyboard(_)) {
                 crate::display::note_input();
+                if let Some(hook) = ACTIVITY_HOOK.get() {
+                    hook();
+                }
             }
             if self.libinput_event_hook.as_ref().is_some_and(|hook| hook(&event)) {
                 continue;
@@ -360,7 +363,9 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
                         _ => {}
                     }
                 }
-                input::Event::Touch(touch_event) => match touch_event {
+                input::Event::Touch(touch_event) => {
+                    TOUCH_DISPATCH.with(|active| active.set(true));
+                    match touch_event {
                     input::event::TouchEvent::Down(touch_down_event) => {
                         // Cheip OS: the touch panel stays portrait, the window turns
                         let rot = crate::display::runtime_rotation().unwrap_or_default();
@@ -430,7 +435,9 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
                         }));
                     }
                     _ => {}
-                },
+                    }
+                    TOUCH_DISPATCH.with(|active| active.set(false));
+                }
                 input::Event::Keyboard(input::event::KeyboardEvent::Key(key_event)) => {
                     // On Linux key codes have a fixed offset of 8: https://docs.rs/xkbcommon/0.6.0/xkbcommon/xkb/struct.Keycode.html
                     let key_code = xkb::Keycode::new(key_event.key() + 8);
@@ -479,6 +486,9 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
                         }
                     }
 
+                    if KEY_HOOK.get().is_some_and(|hook| hook(key_event.key(), state == KeyState::Pressed)) {
+                        continue;
+                    }
                     if let Some(text) = map_key_sym(sym) {
                         let event = match state {
                             KeyState::Pressed => WindowEvent::KeyPressed { text },
@@ -591,6 +601,26 @@ fn portrait(rot: crate::display::RenderingRotation, w: f32, h: f32) -> (f32, f32
 /// Cheip OS: every finger, in window coordinates, before Slint sees it
 /// (kind 0 down, 1 move, 2 up or cancel). Slint's TouchArea follows only the
 /// first finger; the shell forwards the others to Wayland apps (pinch zoom)
+thread_local! {
+    static TOUCH_DISPATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn is_touch_dispatch() -> bool {
+    TOUCH_DISPATCH.with(std::cell::Cell::get)
+}
+
+static ACTIVITY_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+pub fn set_activity_hook(hook: fn()) {
+    let _ = ACTIVITY_HOOK.set(hook);
+}
+
+static KEY_HOOK: std::sync::OnceLock<fn(u32, bool) -> bool> = std::sync::OnceLock::new();
+
+pub fn set_key_hook(hook: fn(u32, bool) -> bool) {
+    let _ = KEY_HOOK.set(hook);
+}
+
 static TOUCH_HOOK: std::sync::OnceLock<fn(i32, i32, f32, f32)> = std::sync::OnceLock::new();
 
 pub fn set_touch_hook(f: fn(i32, i32, f32, f32)) {

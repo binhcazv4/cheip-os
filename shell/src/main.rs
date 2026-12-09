@@ -10,9 +10,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // swaps hard, and a swapped-out shell answered touches after seconds
     // (02/12: 108 MB resident down to 16 MB)
     #[cfg(all(feature = "native", target_os = "linux"))]
-    unsafe {
+    if cfg!(feature = "device") || !cheip_shell::arch::enabled() {
         // MCL_ONFAULT = 4: lock pages as they are used, no prefault
-        if libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE | 4) != 0 {
+        if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE | 4) } != 0 {
             eprintln!("cheip-shell: mlockall failed, the shell may be swapped out");
         }
         // except Mesa's shader compiler (LLVM, 20 MB): used when shaders are
@@ -27,7 +27,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let Some((a, b)) = l.split_whitespace().next().and_then(|r| r.split_once('-')) else { continue };
                 let (Ok(a), Ok(b)) = (usize::from_str_radix(a, 16), usize::from_str_radix(b, 16)) else { continue };
-                if libc::munlock(a as *const libc::c_void, b - a) == 0 {
+                if unsafe { libc::munlock(a as *const libc::c_void, b - a) } == 0 {
                     freed += b - a;
                 }
             }
@@ -38,6 +38,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // Which renderer really runs: SLINT_BACKEND asks, the GPU adapter answers
     // in CHEIP_RENDERER (it falls back to the CPU when the GPU path fails)
     let backend = std::env::var("SLINT_BACKEND").unwrap_or_default();
+    if cheip_shell::arch::enabled() {
+        ui.global::<cheip_shell::Theme>().set_flat(true);
+    }
     let on_cpu = backend.contains("software") || std::env::var("CHEIP_RENDERER").map(|r| r == "software").unwrap_or(false);
     eprintln!("cheip-shell: backend {backend}, renderer {}", if on_cpu { "CPU" } else { "GPU" });
     if on_cpu {
@@ -54,6 +57,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let _state = controller::wire(&ui, store, chrono::Local::now().naive_local(), true);
     let _timers = controller::start_timers(&ui, &_state);
     // Tasti volume e accensione dal kernel
+    cheip_shell::keys::touch_activity();
     cheip_shell::keys::listen(|k| {
         let _ = slint::invoke_from_event_loop(move || controller::on_key(k));
     });

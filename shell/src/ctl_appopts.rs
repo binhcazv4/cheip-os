@@ -83,6 +83,7 @@ fn options(ui: &AppWindow, id: &str) -> Vec<OptRow> {
 
 /// Fill the page for this app and slide it in
 pub fn show(ui: &AppWindow, id: &str) {
+    if !crate::arch::app_enabled(id) { return; }
     let Some((_, name, _)) = SYSTEM_APPS.iter().find(|a| a.0 == id) else { return };
     let info = appinfo::local(id);
     let up = appinfo::update(id);

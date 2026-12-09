@@ -471,7 +471,11 @@ fn check_alarms(st: &Shared) {
 pub fn wire(ui: &AppWindow, st: &Shared) {
     {
         let s = st.borrow();
-        push_alarms(ui, &s.store.data.alarms);
+        if crate::arch::enabled() {
+            ui.global::<Clock>().set_tab(1);
+        } else {
+            push_alarms(ui, &s.store.data.alarms);
+        }
         let tz = if s.live { crate::system::timezone() } else { "Europe/Rome".into() };
         ui.global::<Clock>().set_local_city(tz.rsplit('/').next().unwrap_or("Rome").replace('_', " ").into());
         push_cities(ui, &s.store.data.cities);
@@ -480,10 +484,12 @@ pub fn wire(ui: &AppWindow, st: &Shared) {
         let mut c = c.borrow_mut();
         push_timer(ui, &c);
         push_sw(ui, &c);
-        let t = slint::Timer::default();
-        let st2 = st.clone();
-        t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || check_alarms(&st2));
-        c.minute = Some(t);
+        if !crate::arch::enabled() {
+            let t = slint::Timer::default();
+            let st2 = st.clone();
+            t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || check_alarms(&st2));
+            c.minute = Some(t);
+        }
     });
     let g = ui.global::<Clock>();
 

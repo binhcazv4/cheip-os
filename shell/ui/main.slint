@@ -6,7 +6,7 @@ import { PhoneApp, CallOverlay } from "phone.slint";
 import { MessagesApp } from "messages.slint";
 import { BrowserApp } from "browser.slint";
 import { FilesApp } from "files.slint";
-import { StoreApp } from "store.slint";
+import { StoreApp, ArchStoreApp } from "store.slint";
 import { AppOptsPage } from "appopts.slint";
 import { DetoxApp, DetoxHome } from "detox.slint";
 import { WebBar, WebAddress, WebTabs, WebMenu, WebHomeSheet, WebSelBar } from "webchrome.slint";
@@ -18,7 +18,7 @@ import { SettingsApp } from "settings.slint";
 import { ClockApp, AlarmOverlay, CityPicker } from "clock.slint";
 import { CalculatorApp } from "calculator.slint";
 import { SetupScreen } from "setup.slint";
-import { Icon, Icons, StatusBar, Shapes, PillButton, CheipLoader } from "components.slint";
+import { Icon, Icons, StatusBar, Shapes, PillButton, CheipLoader, Slider } from "components.slint";
 import { BootSplash } from "splash.slint";
 import { Keyboard, Kbd } from "keyboard.slint";
 import { PickSheet } from "picker.slint";
@@ -278,8 +278,8 @@ export component AppWindow inherits Window {
             x: 0; y: 0;
             width: root.width - root.side-w; height: root.height - root.bottom-h;
             visible: !host.moving;
-            if Shell.app-id == "phone": PhoneApp { }
-            if Shell.app-id == "messages": MessagesApp { }
+            if !Sys.arch-session && Shell.app-id == "phone": PhoneApp { }
+            if !Sys.arch-session && Shell.app-id == "messages": MessagesApp { }
             // Cheip Web: the page from the engine, the bar and sheets native
             if Shell.app-id == "browser" && !Shell.wl-app: Rectangle {
                 // no engine (previews, the web demo): a sample page under the bar
@@ -298,12 +298,13 @@ export component AppWindow inherits Window {
             if Shell.app-id == "browser" && WebG.menu-open: WebMenu { width: parent.width; height: parent.height; }
             if Shell.app-id == "browser" && WebG.home-sheet: WebHomeSheet { width: parent.width; height: parent.height; }
             if Shell.app-id == "files": FilesApp { }
-            if Shell.app-id == "store": StoreApp { }
+            if !Sys.arch-session && Shell.app-id == "store": StoreApp { }
+            if Sys.arch-session && Shell.app-id == "store": ArchStoreApp { }
             if Shell.app-id == "detox": DetoxApp { }
             if Shell.app-id == "2048": TwentyApp { }
             if Shell.app-id == "tower": TowerApp { }
-            if Shell.app-id == "weather": WeatherApp { }
-            if Shell.app-id == "mail": MailApp { }
+            if !Sys.arch-session && Shell.app-id == "weather": WeatherApp { }
+            if !Sys.arch-session && Shell.app-id == "mail": MailApp { }
             if Shell.app-id == "music": MusicApp { }
             if Shell.app-id == "radio": RadioApp { }
             if Shell.app-id == "calendar": CalendarApp { }
@@ -332,7 +333,7 @@ export component AppWindow inherits Window {
     // under it (the wallpaper or the app)
     // (not over Detox: its home draws its own, and none at night)
     if root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !(DetoxG.active && !Shell.app-open): StatusBar {
-        system: true; y: 0; width: root.width;
+        system: true; y: 0; width: root.width; output-space: Sys.arch-session;
         fg: Shell.app-open ? Theme.on-surface : Style.wp-ink;
         animate fg { duration: 220ms; easing: Theme.ease; }
     }
@@ -340,7 +341,7 @@ export component AppWindow inherits Window {
     // Bordo alto: i Controlli scendono seguendo il dito
     // (no pull-down in Detox: notifications and tiles wait until it ends)
     if root.unlocked && !Shell.controls-open && !DetoxG.active: TouchArea {
-        y: 0; height: 28px;
+        y: 0; height: 28px; width: root.width - (Sys.arch-session ? 46px : 0px);
         moved => {
             // Lite: no finger-following (each frame is a full redraw on one core), open at once
             if (Theme.lite) {
@@ -355,6 +356,15 @@ export component AppWindow inherits Window {
                 Shell.controls-drag = 0px;
             }
         }
+    }
+
+    if Sys.arch-session && root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !(DetoxG.active && !Shell.app-open): TouchArea {
+        x: root.width - 46px; y: 0; width: 46px; height: 28px;
+        accessible-role: button;
+        accessible-label: "Output volume";
+        accessible-action-default => { Shell.output-open = true; Shell.output-refresh(); }
+        Icon { size: 17px; d: Sys.output-muted ? Icons.mute-f : Icons.speaker-f; tint: Shell.app-open ? Theme.on-surface : Style.wp-ink; }
+        clicked => { Shell.output-open = true; Shell.output-refresh(); }
     }
 
     // The open app shrinks into the first switcher card (the most recent app)
@@ -608,7 +618,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    lock := LockScreen {
+    if !Sys.arch-session: lock := LockScreen {
         width: root.width; height: root.height;
         y: Shell.screen == ScreenId.lock ? 0px : -root.height;
         animate y { duration: Theme.slow; easing: Theme.ease; }
@@ -627,9 +637,9 @@ export component AppWindow inherits Window {
 
     // the SIM asks for its PIN: over everything but a call (emergency calls
     // stay possible from the lock screen)
-    if SimG.shown: SimPinScreen { width: root.width; height: root.height - root.kb-h; }
+    if !Sys.arch-session && SimG.shown: SimPinScreen { width: root.width; height: root.height - root.kb-h; }
 
-    call := CallOverlay {
+    if !Sys.arch-session: call := CallOverlay {
         width: root.width; height: root.height;
         y: (Phone.in-call || Phone.incoming) ? 0px : root.height;
         animate y { duration: Theme.slow; easing: Theme.ease; }
@@ -663,11 +673,11 @@ export component AppWindow inherits Window {
     }
 
     // Prima accensione: sopra a tutto
-    if Setup.show: SetupScreen { width: root.width; height: root.height; }
+    if !Sys.arch-session && Setup.show: SetupScreen { width: root.width; height: root.height; }
     // the time zone list from Settings and the first start, over everything
     if Clock.city-picking && Clock.city-mode == 2: CityPicker { width: root.width; height: root.height; }
 
-    alarm := AlarmOverlay {
+    if !Sys.arch-session || Clock.ring-kind == "timer": alarm := AlarmOverlay {
         width: root.width; height: root.height;
         y: Clock.ringing ? 0px : root.height;
         animate y { duration: Theme.slow; easing: Theme.ease; }
@@ -799,7 +809,7 @@ export component AppWindow inherits Window {
             for item in [
                 { id: "off", label: "Power off", icon: Icons.power-f },
                 { id: "reboot", label: "Restart", icon: Icons.restart-f },
-                { id: "lock", label: "Lock", icon: Icons.lock-f },
+                { id: Sys.arch-session ? "screen-off" : "lock", label: Sys.arch-session ? "Turn off screen" : "Lock", icon: Icons.lock-f },
             ]: Rectangle {
                 height: 76px;
                 border-radius: 38px;
@@ -884,14 +894,49 @@ export component AppWindow inherits Window {
         TouchArea { }
     }
 
-    // Screen off: everything black, swallows touches until the power key is pressed again
+    if Sys.arch-session && Shell.output-open && root.awake: Rectangle {
+        TouchArea { clicked => { Shell.output-open = false; } }
+        Rectangle {
+            x: root.width - self.width - 8px; y: 30px;
+            width: min(300px, root.width - 16px); height: Sys.output-available ? 110px : 82px;
+            border-radius: 18px; background: Theme.surface;
+            border-width: 1px; border-color: Theme.outline-variant;
+            TouchArea { }
+            Text {
+                x: 16px; y: 13px; width: parent.width - 32px; height: 24px;
+                text: Sys.output-available ? "Output volume · " + round(Sys.output-volume * 100) + "%" : "Audio output unavailable";
+                color: Theme.on-surface;
+            }
+            if Sys.output-available: Slider {
+                x: 16px; y: 44px; width: parent.width - 74px; track: 40px;
+                icon: Icons.speaker-f; value <=> Sys.output-volume;
+                changed(v) => { Shell.output-set(v); }
+            }
+            if Sys.output-available: TouchArea {
+                x: parent.width - 53px; y: 44px; width: 40px; height: 40px;
+                accessible-role: button;
+                accessible-label: Sys.output-muted ? "Unmute" : "Mute";
+                accessible-action-default => { Shell.output-mute(); }
+                Icon { d: Sys.output-muted ? Icons.mute-f : Icons.speaker-f; size: 20px; tint: Theme.on-surface; }
+                clicked => { Shell.output-mute(); }
+            }
+        }
+    }
+
     if Shell.screen-off: Rectangle {
         background: black;
-        TouchArea { }
+        TouchArea {
+            x: 0; y: 0; width: parent.width;
+            height: Sys.arch-session && Sys.wake-status-only ? 28px : parent.height;
+            double-clicked => { if (Sys.arch-session) { Shell.wake-double-tap(); } }
+        }
+        if Sys.arch-session && Sys.wake-status-only: TouchArea {
+            y: 28px; height: parent.height - 28px;
+        }
     }
 
     // Boot animation on top of everything, removes itself when done
-    if Shell.show-splash: BootSplash { width: root.width; height: root.height; }
+    if !Sys.arch-session && Shell.show-splash: BootSplash { width: root.width; height: root.height; }
     // Night Light: an amber layer over everything, touches go through
     if Sys.night-alpha > 0.001 && !Shell.capturing: Rectangle {
         background: #ffa64d.with-alpha(Sys.night-alpha);

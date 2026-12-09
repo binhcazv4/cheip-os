@@ -1,6 +1,9 @@
 slint::include_modules!();
 
 pub mod apk;
+pub mod arch;
+#[cfg(feature = "native")]
+mod arch_store;
 pub mod appinfo;
 pub mod night;
 #[macro_use]

@@ -45,6 +45,11 @@ export struct Swatch { id: int, label: string, primary: color, secondary: color,
 export enum ScreenId { lock, home, switcher }
 
 export global Sys {
+    in property <bool> arch-session: false;
+    in property <bool> wake-status-only: false;
+    in-out property <float> output-volume: 0;
+    in property <bool> output-muted: false;
+    in property <bool> output-available: false;
     in property <string> time: "22:51";
     in property <string> hours: "22";
     in property <string> minutes: "51";
@@ -272,6 +277,8 @@ export global Shell {
     // on-screen keyboard for the outside app (no text-input protocol yet)
     in-out property <bool> wl-kb: false;
     callback wl-touch(int, int, length, length);
+    callback wl-pointer(int, int, length, length);
+    callback wl-scroll(length, length, length, length);
     // back inside the outside app (Android back key, browser history)
     callback wl-back();
     callback wl-size(length, length);
@@ -305,6 +312,11 @@ export global Shell {
     // "off" or "reboot" while the phone shuts down: a full screen with the wheel
     in-out property <string> powering: "";
     callback power-action(string);
+    in-out property <bool> output-open: false;
+    callback output-refresh();
+    callback output-set(float);
+    callback output-mute();
+    callback wake-double-tap();
     callback unlock();
     callback search(string);
     callback close-recent(string);
@@ -1030,6 +1042,7 @@ export global StoreG {
     in property <string> detail-meta: "";
     in property <[image]> detail-shots;
     callback open-detail(string);
+    callback open-recipe();
     // updates: installed apps with a newer version, their own page
     in property <[StoreItem]> updates;
     // Linux apps (Alpine, curated)

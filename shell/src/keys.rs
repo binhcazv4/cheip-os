@@ -38,10 +38,11 @@ pub fn mono_ms() -> u64 {
 /// Screen currently off (shell state), refreshed every second by the screen
 /// timeout tick: the double tap reads it from the touch thread
 pub static SCREEN_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static WAKE_STATUS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Double tap: two quick short taps within DOUBLE_TAP_MS. Screen off: anywhere
-/// wakes it. Screen on: only on the top strip (status bar) puts it to sleep,
-/// so double taps inside apps (zoom, browser) never blank the screen
+/// Double tap: two quick short taps within DOUBLE_TAP_MS. The status bar
+/// can always toggle the display. Elsewhere, a tap pair can only wake it
+/// when the user has selected the full-screen wake area.
 const DOUBLE_TAP_MS: u64 = 500;
 const TAP_MAX_MS: u64 = 300;
 const STATUS_BAR_Y: i32 = 200;
@@ -57,7 +58,7 @@ pub struct DoubleTap {
 }
 
 impl DoubleTap {
-    pub fn feed(&mut self, kind: u16, code: u16, value: i32, now_ms: u64, screen_off: bool) -> bool {
+    pub fn feed(&mut self, kind: u16, code: u16, value: i32, now_ms: u64, wake_anywhere: bool) -> bool {
         use crate::evdev_lite::{ABS_MT_POSITION_Y, ABS_Y, BTN_TOUCH, EV_ABS, EV_KEY};
         if kind == EV_ABS && (code == ABS_MT_POSITION_Y || code == ABS_Y) {
             self.cur_y = value;
@@ -85,7 +86,7 @@ impl DoubleTap {
         }
         let first_y = self.last_tap_y;
         self.last_tap_at = 0;
-        screen_off || (y < STATUS_BAR_Y && first_y < STATUS_BAR_Y)
+        wake_anywhere || (y < STATUS_BAR_Y && first_y < STATUS_BAR_Y)
     }
 }
 
@@ -107,8 +108,9 @@ pub fn listen<F: Fn(Key) + Send + Sync + Clone + 'static>(on_key: F) {
                     let Ok(events) = dev.read_events() else { return };
                     touch_activity();
                     for ev in events {
-                        let off = SCREEN_OFF.load(std::sync::atomic::Ordering::Relaxed);
-                        if dt.feed(ev.kind, ev.code, ev.value, mono_ms(), off) {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        let wake_anywhere = SCREEN_OFF.load(Relaxed) && !WAKE_STATUS_ONLY.load(Relaxed);
+                        if dt.feed(ev.kind, ev.code, ev.value, mono_ms(), wake_anywhere) {
                             on_key(Key::Power);
                         }
                     }
@@ -193,10 +195,10 @@ mod tests {
     use super::*;
     use crate::evdev_lite::{ABS_MT_POSITION_Y, BTN_TOUCH, EV_ABS, EV_KEY};
 
-    fn tap(d: &mut DoubleTap, y: i32, down: u64, up: u64, off: bool) -> bool {
-        d.feed(EV_ABS, ABS_MT_POSITION_Y, y, down, off);
-        d.feed(EV_KEY, BTN_TOUCH, 1, down, off);
-        d.feed(EV_KEY, BTN_TOUCH, 0, up, off)
+    fn tap(d: &mut DoubleTap, y: i32, down: u64, up: u64, wake_anywhere: bool) -> bool {
+        d.feed(EV_ABS, ABS_MT_POSITION_Y, y, down, wake_anywhere);
+        d.feed(EV_KEY, BTN_TOUCH, 1, down, wake_anywhere);
+        d.feed(EV_KEY, BTN_TOUCH, 0, up, wake_anywhere)
     }
 
     #[test]
@@ -214,6 +216,15 @@ mod tests {
         let mut d = DoubleTap::default();
         assert!(!tap(&mut d, 60, 1000, 1080, false));
         assert!(tap(&mut d, 70, 1300, 1380, false));
+    }
+
+    #[test]
+    fn status_bar_wake_requires_both_taps_in_the_top_strip() {
+        let mut d = DoubleTap::default();
+        assert!(!tap(&mut d, 1200, 1000, 1080, false));
+        assert!(!tap(&mut d, 60, 1300, 1380, false));
+        assert!(!tap(&mut d, 60, 1600, 1680, false));
+        assert!(tap(&mut d, 70, 1850, 1930, false));
     }
 
     #[test]
