@@ -725,6 +725,7 @@ pub fn on_key(k: crate::keys::Key) {
             if s.screen_off {
                 s.screen_off = false;
                 ui.global::<Shell>().set_screen_off(false);
+                crate::keys::SCREEN_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
                 crate::ctl_bright::screen_on();
                 if s.live { sys::set_screen(true); }
             }
@@ -761,6 +762,7 @@ pub fn on_key(k: crate::keys::Key) {
                 crate::keys::touch_activity();
                 let g = ui.global::<Shell>();
                 g.set_screen_off(false);
+                crate::keys::SCREEN_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
                 crate::ctl_bright::screen_on();
                 g.set_controls_open(false);
                 if s.live {
@@ -798,6 +800,7 @@ pub fn on_key(k: crate::keys::Key) {
                 g.set_screen(ScreenId::Lock);
             }
             g.set_screen_off(s.screen_off);
+            crate::keys::SCREEN_OFF.store(s.screen_off, std::sync::atomic::Ordering::Relaxed);
             g.set_power_menu(false);
             // the lock tick when the screen goes off; the unlock tick plays on
             // the real unlock (swipe or PIN), not when the screen wakes
