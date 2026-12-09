@@ -74,6 +74,11 @@ fn desktop_field(text: &str, key: &str) -> Option<String> {
 
 /// The command line from the desktop file, without the %f %U field codes
 pub fn command(id: &str) -> Option<Vec<String>> {
+    if crate::arch::enabled() {
+        let id = id.strip_prefix("linux.")?;
+        return arch_entries(|entries| entries.iter().find(|entry| entry.id == id)
+            .map(|entry| vec!["gio".into(), "launch".into(), entry.path.to_string_lossy().into_owned()]));
+    }
     let c = by_id(id)?;
     let text = std::fs::read_to_string(desktop_path(c)).ok()?;
     let exec = desktop_field(&text, "Exec")?;
@@ -84,6 +89,10 @@ pub fn command(id: &str) -> Option<Vec<String>> {
 /// The app's icon from the icon theme: the biggest PNG, else the SVG
 pub fn icon(c: &Curated) -> Option<PathBuf> {
     let name = std::fs::read_to_string(desktop_path(c)).ok().and_then(|t| desktop_field(&t, "Icon")).unwrap_or_else(|| c.desktop.to_string());
+    find_icon(&name)
+}
+
+fn find_icon(name: &str) -> Option<PathBuf> {
     if name.starts_with('/') {
         return Some(PathBuf::from(name)).filter(|p| p.exists());
     }
@@ -108,11 +117,21 @@ pub fn installed_pkgs() -> Vec<(String, String)> {
 
 /// Installed Linux apps for the home: (shell id, name, icon)
 pub fn installed_apps() -> Vec<(String, String, Option<PathBuf>)> {
+    if crate::arch::enabled() {
+        return arch_entries(|entries| entries.iter().map(|entry|
+            (shell_id(&entry.id), entry.name.clone(), entry.icon.clone())).collect());
+    }
     CURATED.iter().filter(|c| installed(c)).map(|c| (shell_id(c.pkg), c.name.to_string(), icon(c))).collect()
 }
 
 /// The Wayland app_id belongs to this Linux app
 pub fn matches_app_id(app_id_lower: &str) -> Option<String> {
+    if crate::arch::enabled() {
+        return arch_entries(|entries| entries.iter().find(|entry|
+            entry.id.eq_ignore_ascii_case(app_id_lower)
+                || entry.window_class.as_ref().is_some_and(|name| name.eq_ignore_ascii_case(app_id_lower))
+        ).map(|entry| shell_id(&entry.id)));
+    }
     CURATED
         .iter()
         .find(|c| installed(c) && (app_id_lower == c.desktop.to_lowercase() || app_id_lower.contains(&c.pkg.replace("gnome-", ""))))
@@ -121,4 +140,77 @@ pub fn matches_app_id(app_id_lower: &str) -> Option<String> {
 
 pub fn progress_file(pkg: &str) -> PathBuf {
     Path::new("/run").join(format!("cheip-linux-{pkg}.progress"))
+}
+
+#[derive(Clone)]
+struct DesktopEntry {
+    id: String,
+    path: PathBuf,
+    name: String,
+    icon: Option<PathBuf>,
+    window_class: Option<String>,
+}
+
+thread_local! {
+    static ENTRIES: std::cell::RefCell<Option<Vec<DesktopEntry>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn arch_entries<T>(f: impl FnOnce(&[DesktopEntry]) -> T) -> T {
+    ENTRIES.with_borrow_mut(|cache| {
+        let entries = cache.get_or_insert_with(scan_desktop_entries);
+        f(entries)
+    })
+}
+
+pub fn refresh_entries() {
+    if crate::arch::enabled() {
+        ENTRIES.with_borrow_mut(|cache| *cache = None);
+    }
+}
+
+fn scan_desktop_entries() -> Vec<DesktopEntry> {
+    let user = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
+    let system = std::env::var_os("XDG_DATA_DIRS").filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = Vec::new();
+    for root in user.into_iter().chain(std::env::split_paths(&system)).filter(|dir| dir.is_absolute()) {
+        let apps = root.join("applications");
+        let mut pending = vec![apps.clone()];
+        while let Some(dir) = pending.pop() {
+            let Ok(children) = std::fs::read_dir(dir) else { continue };
+            for child in children.flatten() {
+                let path = child.path();
+                if child.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    pending.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|ext| ext.to_str()) != Some("desktop") {
+                    continue;
+                }
+                let Some(relative) = path.strip_prefix(&apps).ok().and_then(|rel| rel.to_str()) else { continue };
+                let id = relative.trim_end_matches(".desktop").replace('/', "-");
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                let field = |key| desktop_field(&text, key);
+                if id.eq_ignore_ascii_case("waydroid") || id.to_ascii_lowercase().starts_with("waydroid.")
+                    || field("Exec").is_some_and(|exec| exec.split_whitespace().any(|arg| arg.rsplit('/').next() == Some("waydroid")))
+                    || field("Type").as_deref() != Some("Application")
+                    || field("Hidden").as_deref() == Some("true")
+                    || field("NoDisplay").as_deref() == Some("true")
+                    || field("Exec").is_none()
+                {
+                    continue;
+                }
+                let Some(name) = field("Name") else { continue };
+                let icon = field("Icon").and_then(|name| find_icon(&name));
+                entries.push(DesktopEntry { id, path, name, icon, window_class: field("StartupWMClass") });
+            }
+        }
+    }
+    entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
+    entries
 }

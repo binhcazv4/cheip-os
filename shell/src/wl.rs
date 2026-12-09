@@ -39,6 +39,7 @@ use smithay::delegate_viewporter;
 use smithay::wayland::viewporter::{ViewportCachedState, ViewporterState};
 use smithay::input::keyboard::{FilterResult, XkbConfig};
 use smithay::input::touch::{DownEvent, MotionEvent, UpEvent};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent as PointerMotion};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::{channel, generic::Generic, EventLoop, Interest, PostAction};
@@ -117,6 +118,9 @@ pub enum ToUi {
 pub enum ToWl {
     /// Touch in window points (logical): 0 down, 1 move, 2 up
     Touch { id: u32, kind: u8, slot: i32, x: f64, y: f64 },
+    Pointer { id: u32, x: f64, y: f64, button: Option<(u32, bool)> },
+    Scroll { id: u32, x: f64, y: f64, dx: f64, dy: f64 },
+    HardwareKey { code: u32, pressed: bool },
     /// Text typed on the shell keyboard
     Text(String),
     /// A key by evdev code (backspace, enter, arrows, KEY_BACK for Android)
@@ -1122,6 +1126,39 @@ impl State {
                 }
                 touch.frame(self);
             }
+            ToWl::Pointer { id, x, y, button } => {
+                let Some(pointer) = self.seat.get_pointer() else { return };
+                let focus = self.surface_at(id, x, y);
+                pointer.motion(self, focus, &PointerMotion {
+                    location: (x, y).into(), serial: SERIAL_COUNTER.next_serial(), time: t,
+                });
+                if let Some((button, pressed)) = button {
+                    use smithay::backend::input::ButtonState;
+                    pointer.button(self, &ButtonEvent { button,
+                        state: if pressed { ButtonState::Pressed } else { ButtonState::Released },
+                        serial: SERIAL_COUNTER.next_serial(), time: t,
+                    });
+                }
+                pointer.frame(self);
+            }
+            ToWl::Scroll { id, x, y, dx, dy } => {
+                use smithay::backend::input::Axis;
+                let Some(pointer) = self.seat.get_pointer() else { return };
+                let focus = self.surface_at(id, x, y);
+                pointer.motion(self, focus, &PointerMotion {
+                    location: (x, y).into(), serial: SERIAL_COUNTER.next_serial(), time: t,
+                });
+                pointer.axis(self, AxisFrame::new(t).value(Axis::Horizontal, dx).value(Axis::Vertical, dy));
+                pointer.frame(self);
+            }
+            ToWl::HardwareKey { code, pressed } => {
+                use smithay::backend::input::KeyState;
+                if let Some(keyboard) = self.seat.get_keyboard() {
+                    keyboard.input::<(), _>(self, (code + 8).into(),
+                        if pressed { KeyState::Pressed } else { KeyState::Released },
+                        SERIAL_COUNTER.next_serial(), t, |_, _, _| FilterResult::Forward);
+                }
+            }
             ToWl::Text(s) if self.text_active() => {
                 if let Some(ti) = self.seat.user_data().get::<TextInputHandle>() {
                     ti.with_active_text_input(|t, _| t.commit_string(Some(s.clone())));
@@ -1177,6 +1214,19 @@ impl State {
             }
             ToWl::Show(id) => {
                 self.shown = id;
+                if crate::arch::enabled() {
+                    let focus = id.and_then(|id| self.wins.iter().find(|w| w.id == id))
+                        .map(|w| w.top.wl_surface().clone());
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
+                    }
+                    if let Some(pointer) = self.seat.get_pointer() {
+                        pointer.motion(self, None, &PointerMotion {
+                            location: pointer.current_location(), serial: SERIAL_COUNTER.next_serial(), time: t,
+                        });
+                        pointer.frame(self);
+                    }
+                }
                 // the shell dropped its textures when it hid the window: the
                 // next scene goes out even if the app changed nothing
                 self.last_layout.clear();
@@ -1405,6 +1455,7 @@ pub fn start(ui: impl Fn(ToUi) + Send + 'static) -> Option<Handle> {
             let mut seat = seat_state.new_wl_seat(&dh, "cheip");
             let _ = seat.add_keyboard(XkbConfig::default(), 400, 40);
             let _ = seat.add_touch();
+            if crate::arch::enabled() { seat.add_pointer(); }
             let output = Output::new(
                 "cheip".into(),
                 PhysicalProperties { size: (62, 110).into(), subpixel: Subpixel::Unknown, make: "Cheip".into(), model: "Phone".into() },

@@ -575,6 +575,10 @@ pub fn lock_hash(code: &str) -> String {
 /// Lock screen choices to the UI (at start and after every change)
 pub fn apply_lock(ui: &AppWindow, st: &State) {
     let s = ui.global::<Sys>();
+    if crate::arch::enabled() {
+        s.set_lock_type(0);
+        return;
+    }
     s.set_lock_type(lock_type(st));
     s.set_lock_len(st.store.data.prefs.get("lock_len").and_then(|v| v.parse().ok()).unwrap_or(0));
     let l = shortcut_target(ui, &opt(st, "lock_left"));
@@ -620,6 +624,10 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
             let mut v = vec![nav("nav:wifi", "Internet", if t("wifi") { "Wi-Fi on" } else { "Wi-Fi off" }, i.get_wifi_f())];
             if st.live && !sys::has_wifi() {
                 v.push(act("act:wifirestart", "Restart the Wi-Fi chip", "It is not answering: no networks can be found", i.get_restart()));
+            }
+            if crate::arch::enabled() {
+                v.push(sw("t:airplane", "Airplane mode", "Turns off Wi-Fi and Bluetooth", t("airplane")));
+                return ("Network & internet".into(), v);
             }
             let carrier = ui.global::<Settings>().get_modem_operator().to_string();
             let signal = ui.global::<Settings>().get_modem_signal().to_string();
@@ -667,8 +675,10 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
                 }
                 v.push(act("act:btscan", if scanning { "Searching…" } else { "Pair new device" }, "Put the device in pairing mode first", i.get_search()));
             }
-            v.push(h("USB"));
-            v.push(sw("usb:files", "File transfer", "Your folders on the computer, over the cable", pb(st, "usb_files", false)));
+            if !crate::arch::enabled() {
+                v.push(h("USB"));
+                v.push(sw("usb:files", "File transfer", "Your folders on the computer, over the cable", pb(st, "usb_files", false)));
+            }
             ("Connected devices".into(), v)
         }
         "apps" => {
@@ -681,7 +691,9 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
             }
             let n = catalog().len();
             v.push(nav("nav:apps_all", &format!("See all {n} apps"), "", i.get_apps()));
-            v.push(nav("nav:android", "Android apps", "Waydroid layer", i.get_android_f()));
+            if !crate::arch::enabled() {
+                v.push(nav("nav:android", "Android apps", "Waydroid layer", i.get_android_f()));
+            }
             ("Apps".into(), v)
         }
         "apps_all" => {
@@ -696,7 +708,8 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
         }
         "notifications" => {
             // Do Not Disturb, then every app with its own switch
-            let mut v = vec![sw("t:dnd", "Do Not Disturb", "Silences calls and alerts", t("dnd")), h("Apps")];
+            let dnd = if crate::arch::enabled() { "Silences alerts" } else { "Silences calls and alerts" };
+            let mut v = vec![sw("t:dnd", "Do Not Disturb", dnd, t("dnd")), h("Apps")];
             for (id, name, _) in crate::controller::SYSTEM_APPS.iter().filter(|a| !crate::controller::removed(a.0)) {
                 let on = !crate::controller::notif_off(st, id);
                 // Settings speaks for the system: updates of Cheip OS, Android starting
@@ -1089,6 +1102,7 @@ pub fn refresh(ui: &AppWindow) {
 
 /// Apre una pagina dall'esterno (per esempio Info app)
 pub fn push_page(ui: &AppWindow, st: &State, page: &str) {
+    if !crate::arch::settings_page_enabled(page) { return; }
     STACK.with(|s| s.borrow_mut().push(page.to_string()));
     show(ui, st);
 }
@@ -1118,19 +1132,22 @@ fn search(ui: &AppWindow, st: &State, q: &str) -> Vec<SRow> {
     let has = |s: &str| s.to_lowercase().contains(&q);
     let mut out: Vec<SRow> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (page, title, words) in CUSTOM_INDEX {
+    for (page, title, words) in CUSTOM_INDEX.into_iter().filter(|(page, _, _)| crate::arch::settings_page_enabled(page)) {
         if has(title) || words.split(' ').any(|w| w.starts_with(&q) || has(w)) {
             if seen.insert(title.to_string()) {
                 out.push(nav(&format!("nav:{page}"), title, "Settings", i.get_search()));
             }
         }
     }
-    for page in GEN_PAGES {
+    for page in GEN_PAGES.into_iter().filter(|page| crate::arch::settings_page_enabled(page)) {
         let (ptitle, rows) = build(ui, st, page);
         if has(&ptitle) && seen.insert(ptitle.clone()) {
             out.push(nav(&format!("nav:{page}"), &ptitle, "Settings", i.get_search()));
         }
         for r in rows.iter().filter(|r| r.kind != 0 && !r.title.is_empty()) {
+            if r.key.strip_prefix("nav:").is_some_and(|page| !crate::arch::settings_page_enabled(page)) {
+                continue;
+            }
             if (has(&r.title) || has(&r.subtitle)) && seen.insert(format!("{page}/{}", r.title)) {
                 // A sub page link opens that page, anything else opens the page holding it
                 let key = if r.key.starts_with("nav:") { r.key.to_string() } else { format!("nav:{page}") };
@@ -1392,6 +1409,7 @@ pub fn wire(ui: &AppWindow, st: &Shared) {
         storage_scan(&ui, &s);
     }));
     s.on_open_page(with!(ui, st, |ui, s, page| {
+        if !crate::arch::settings_page_enabled(&page) { return; }
         STACK.with(|k| *k.borrow_mut() = if page.is_empty() { vec![] } else { vec![page.to_string()] });
         ERASE_ARMED.with(|e| e.set(false));
         show(&ui, &s);

@@ -1516,7 +1516,14 @@ export component HomeScreen inherits Rectangle {
     // Widget picker, like the Pixel's: a sheet that scrolls, a live preview
     // of every widget and a clear Add on each. Adding never removes another
     // widget: the big clock and the small ones live together
-    property <[{id: string, name: string, desc: string}]> wkinds: [
+    property <[{id: string, name: string, desc: string}]> wkinds: Sys.arch-session ? [
+        { id: "music", name: @tr("Now playing"), desc: "Music and radio" },
+        { id: "calendar", name: @tr("Next event"), desc: "Your next appointment" },
+        { id: "notes", name: @tr("Notes"), desc: "Your latest note" },
+        { id: "bat", name: @tr("Battery"), desc: "Level and charging" },
+        { id: "ram", name: @tr("Memory"), desc: "RAM in use" },
+        { id: "disk", name: @tr("Storage"), desc: "Space used" },
+    ] : [
         { id: "weather", name: @tr("Weather"), desc: "Temperature and sky" },
         { id: "music", name: @tr("Now playing"), desc: "Music and radio" },
         { id: "calendar", name: @tr("Next event"), desc: "Your next appointment" },
@@ -1581,7 +1588,12 @@ export component HomeScreen inherits Rectangle {
     }
 
     // Customize the big clock: look, size, colour and what it shows
-    property <[{id: string, name: string, icon: string}]> hkinds: [
+    property <[{id: string, name: string, icon: string}]> hkinds: Sys.arch-session ? [
+        { id: "ram", name: @tr("Memory"), icon: Icons.chip-f },
+        { id: "bat", name: @tr("Battery"), icon: Icons.battery-f },
+        { id: "calendar", name: @tr("Next event"), icon: Icons.calendar-f },
+        { id: "music", name: @tr("Now playing"), icon: Icons.music-f },
+    ] : [
         { id: "weather", name: @tr("Weather"), icon: Icons.sun-f },
         { id: "alarm", name: @tr("Next alarm"), icon: Icons.alarm-f },
         { id: "ram", name: @tr("Memory"), icon: Icons.chip-f },

@@ -140,11 +140,12 @@ export component StatusBar inherits Rectangle {
     in property <bool> notifs: true;
     // the battery percentage beside the icon (quick settings only)
     in property <bool> pct: false;
+    in property <bool> output-space: false;
     height: 28px;
     if root.system || !Shell.app-open: HorizontalLayout {
         width: root.width; height: root.height;
         padding-left: 20px;
-        padding-right: 18px;
+        padding-right: root.output-space ? 46px : 18px;
         spacing: 6px;
         if root.show-time: Text {
             text: Sys.time;
