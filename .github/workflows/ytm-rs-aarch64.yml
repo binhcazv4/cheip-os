@@ -1,0 +1,47 @@
+name: ytm-rs aarch64 (V50S)
+
+# grapedjuice/ytm-rs only publishes x86_64 builds for Linux. Build the same
+# tag natively on GitHub's arm64 runner for the LG V50S (Arch Linux ARM).
+on:
+  push:
+    branches: [ytm-rs-aarch64]
+  workflow_dispatch:
+
+env:
+  YTM_TAG: v0.4.2
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: grapedjuice/ytm-rs
+          ref: ${{ env.YTM_TAG }}
+          path: ytm
+      - name: System libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang cmake build-essential libasound2-dev libgtk-3-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev libxkbcommon-x11-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ytm
+      - name: Build
+        working-directory: ytm
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p out
+          cp ytm/target/release/ytm-rs out/ytm-rs-aarch64
+          cp ytm/linux/ytm-rs.desktop ytm/assets/icon/icon.png out/
+          file out/ytm-rs-aarch64
+          objdump -T out/ytm-rs-aarch64 | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+          ldd out/ytm-rs-aarch64 | grep -E 'webkit|gtk-3|appindicator|asound' || true
+          (cd out && sha256sum ytm-rs-aarch64 > ytm-rs-aarch64.sha256 && cat ytm-rs-aarch64.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytm-rs-aarch64
+          path: out/*
+          if-no-files-found: error
