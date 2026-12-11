@@ -363,7 +363,7 @@ pub fn start(ui: &AppWindow) {
                 let id = ui.global::<Shell>().get_app_id().to_lowercase();
                 ["console", "kgx", "terminal", "term"].iter().any(|t| id.contains(t))
             }).unwrap_or(false);
-            if !crate::arch::enabled() && (KB_WANT.with(|k| k.get()) || term) {
+            if KB_WANT.with(|k| k.get()) || term {
                 if let Some(ui) = crate::controller::ui_handle() {
                     let g = ui.global::<Shell>();
                     if g.get_wl_app() && g.get_app_open() && !g.get_wl_kb() {
@@ -623,7 +623,6 @@ fn on_event(ui: &AppWindow, ev: ToUi) {
         // by itself (YouTube, search pages) opened the keyboard over half the
         // screen as soon as the browser opened (04/12)
         ToUi::Keyboard(on) => {
-            if crate::arch::enabled() { return; }
             KB_WANT.with(|k| k.set(on));
             let tapped = LAST_TAP.with(|t| t.get().map(|t| t.elapsed() < std::time::Duration::from_millis(3000)).unwrap_or(false));
             if g.get_wl_app() && g.get_app_open() && (!on || tapped) {
