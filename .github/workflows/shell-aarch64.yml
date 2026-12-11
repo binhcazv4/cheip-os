@@ -5,7 +5,7 @@ name: Shell aarch64 (V50S, native)
 # artifact together with its sha256.
 on:
   push:
-    branches: [v50s-aarch64]
+    branches: [v50s-aarch64, v50s-arch-kbd]
   workflow_dispatch:
 
 jobs:
