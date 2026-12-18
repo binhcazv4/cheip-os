@@ -83,6 +83,8 @@ mod renderer {
     pub mod dmabuf;
     #[cfg(feature = "renderer-femtovg")]
     pub mod femtovg;
+    #[cfg(all(feature = "renderer-femtovg-hybris", feature = "renderer-software"))]
+    pub mod femtovg_hybris;
     #[cfg(all(feature = "renderer-femtovg", feature = "renderer-software"))]
     pub mod femtovg_mdp;
     #[cfg(all(feature = "renderer-femtovg", feature = "renderer-software", feature = "renderer-skia-opengl"))]

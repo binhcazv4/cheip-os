@@ -288,7 +288,7 @@ impl State {
                 Toggle { id: "android", label: "Android", on: false },
                 Toggle { id: "gps", label: "Location", on: false },
             ],
-            recents: Vec::new(),
+            recents: native_recents(),
             search: String::new(),
             note_filter: 0,
             modem_ok: false,
@@ -714,6 +714,16 @@ pub fn on_key(k: crate::keys::Key) {
         crate::keys::Key::Screenshot => {
             drop(s);
             take_screenshot(&ui);
+        }
+        crate::keys::Key::Back | crate::keys::Key::Home | crate::keys::Key::Recents => {
+            // a key while the screen is off only wakes it, as on Android
+            if s.screen_off {
+                drop(s);
+                on_key(crate::keys::Key::Power);
+                return;
+            }
+            drop(s);
+            ui.invoke_hw_nav(match k { crate::keys::Key::Back => 0, crate::keys::Key::Home => 1, _ => 2 });
         }
         crate::keys::Key::VolumeUp => volume_step(&ui, &mut s, 1),
         crate::keys::Key::VolumeDown => volume_step(&ui, &mut s, -1),
@@ -1406,20 +1416,81 @@ fn usb_host_now() -> bool {
         .unwrap_or(false)
 }
 
+/// Kernel uevent socket (power_supply, udc changes): lets plug-watch sleep
+/// until the cable changes instead of polling. Reading power_supply is not
+/// free: on Samsung kernels every read goes to the fuel gauge over I2C.
+#[cfg(feature = "native")]
+fn uevent_socket() -> Option<i32> {
+    unsafe {
+        let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, libc::NETLINK_KOBJECT_UEVENT);
+        if fd < 0 {
+            return None;
+        }
+        let mut sa: libc::sockaddr_nl = std::mem::zeroed();
+        sa.nl_family = libc::AF_NETLINK as u16;
+        sa.nl_groups = 1;
+        if libc::bind(fd, &sa as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as u32) != 0 {
+            libc::close(fd);
+            return None;
+        }
+        Some(fd)
+    }
+}
+
+/// Waits up to `ms` for a power_supply or udc uevent; true if one came
+#[cfg(feature = "native")]
+fn uevent_wait(fd: i32, ms: i32) -> bool {
+    let mut got = false;
+    let mut wait = ms;
+    loop {
+        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        if unsafe { libc::poll(&mut p, 1, wait) } <= 0 {
+            return got;
+        }
+        let mut buf = [0u8; 4096];
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
+        if n <= 0 {
+            return got;
+        }
+        let msg = &buf[..n as usize];
+        if msg.windows(23).any(|w| w == b"SUBSYSTEM=power_supply\0")
+            || msg.windows(14).any(|w| w == b"SUBSYSTEM=udc\0")
+            || msg.windows(18).any(|w| w == b"SUBSYSTEM=android_")
+        {
+            got = true;
+        }
+        // drain what is queued, then read the state once
+        wait = 0;
+    }
+}
+
 pub fn start_plug_watch() {
     let _ = std::thread::Builder::new().name("plug-watch".into()).spawn(|| {
+        #[cfg(feature = "native")]
+        let ev = uevent_socket();
+        #[cfg(not(feature = "native"))]
+        let ev: Option<i32> = None;
         let mut n = 0u32;
         loop {
             if let Some(on) = sys::charger_online() {
                 PLUGGED.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
             }
-            if n % 8 == 0 {
+            if ev.is_some() || n % 8 == 0 {
                 USB_HOST.store(usb_host_now(), std::sync::atomic::Ordering::Relaxed);
             }
             n = n.wrapping_add(1);
-            // screen off: a look a second is enough, the CPU can sleep
-            let off = std::path::Path::new("/run/cheip-screen-off").exists();
-            std::thread::sleep(std::time::Duration::from_millis(if off { 1000 } else { 250 }));
+            match ev {
+                // event driven; a full look every 30 s in case an event is missed
+                #[cfg(feature = "native")]
+                Some(fd) => {
+                    uevent_wait(fd, 30_000);
+                }
+                _ => {
+                    // screen off: a look a second is enough, the CPU can sleep
+                    let off = std::path::Path::new("/run/cheip-screen-off").exists();
+                    std::thread::sleep(std::time::Duration::from_millis(if off { 1000 } else { 250 }));
+                }
+            }
         }
     });
 }
@@ -1953,6 +2024,37 @@ pub fn set_demo_android(v: Vec<(String, String)>) {
 }
 
 /// Tutte le app: (id, nome, android, icona)
+/// Fullscreen native apps that take the screen from the shell (hwcomposer):
+/// id, name, launcher script, icon. The script stops the shell, runs the app,
+/// and brings the shell back when the app quits or goes to the background.
+/// (id, name, launcher, icon, process name while it runs or waits in the background)
+pub const NATIVE_APPS: [(&str, &str, &str, &str, &str); 2] = [
+    ("native.ppsspp", "PPSSPP", "/usr/local/bin/j2-psp", "/usr/local/share/ppsspp/icon.png", "PPSSPPSDL"),
+    ("native.deskbot", "DeskBot", "/usr/local/bin/j2-deskbot", "/data/deskbot/icon.png", "deskbot"),
+];
+
+fn native_app(id: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str, &'static str)> {
+    NATIVE_APPS.iter().find(|a| a.0 == id && std::path::Path::new(a.2).exists())
+}
+
+/// Native apps still running (in the background) go back in the recent apps
+fn native_recents() -> Vec<Recent> {
+    let running: Vec<String> = std::fs::read_dir("/proc").into_iter().flatten().flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path().join("comm")).ok())
+        .map(|c| c.trim().to_string()).collect();
+    NATIVE_APPS.iter()
+        .filter(|a| running.iter().any(|c| c == a.4))
+        .map(|a| Recent { id: a.0.to_string(), name: a.1.to_string(), android: false })
+        .collect()
+}
+
+fn native_run(script: &str, arg: Option<&str>) {
+    let mut c = std::process::Command::new("/usr/local/bin/busybox");
+    c.arg("setsid").arg(script);
+    if let Some(a) = arg { c.arg(a); }
+    let _ = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+}
+
 pub fn catalog() -> Vec<(String, String, bool, Option<PathBuf>)> {
     let mut v: Vec<_> = SYSTEM_APPS
         .iter()
@@ -1973,6 +2075,9 @@ pub fn catalog() -> Vec<(String, String, bool, Option<PathBuf>)> {
     // websites added to the home from the browser
     for (id, name, _, icon) in crate::ctl_browser::shortcuts() {
         v.push((id, name, false, icon));
+    }
+    for (id, name, _, icon, _) in NATIVE_APPS.iter().filter(|a| native_app(a.0).is_some()) {
+        v.push((id.to_string(), name.to_string(), false, Some(PathBuf::from(icon))));
     }
     v
 }
@@ -2579,7 +2684,10 @@ pub fn set_lite_pref(ui: &AppWindow, on: bool) {
 }
 
 pub fn apply_display_size(ui: &AppWindow, i: i32) {
-    let scale = [1.75f32, 2.0, 2.3][i.clamp(0, 2) as usize];
+    // tuned for 720 px wide panels; narrower ones (J2 Prime: 540) scale down
+    let w = ui.window().size().width.min(ui.window().size().height) as f32;
+    let k = if w > 0.0 && w < 720.0 { w / 720.0 } else { 1.0 };
+    let scale = [1.75f32, 2.0, 2.3][i.clamp(0, 2) as usize] * k;
     ui.global::<Sys>().set_display_size(i.clamp(0, 2));
     ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
 }
@@ -2812,7 +2920,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
             }
         });
         // The keyboard's clipboard: what the shell's fields copy, newest first
-        #[cfg(feature = "device")]
+        #[cfg(any(feature = "device", feature = "device-sw"))]
         i_slint_backend_linuxkms::set_clipboard_hook(clip_copied);
         let w = ui.as_weak();
         ui.global::<Kbd>().on_paste_clip(move |t| {
@@ -3092,6 +3200,13 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
     // Shell
     let shell = ui.global::<Shell>();
     shell.on_open_app(with!(ui, st, |ui, s, id, x, y, size| {
+        // a fullscreen native app: its script takes the screen (the shell stops)
+        if let Some(a) = native_app(id.as_str()) {
+            let _ = (&ui, x, y, size);
+            s.recents.retain(|r| r.id != id.as_str());
+            native_run(a.2, None);
+            return;
+        }
         // a website from the home: the browser on that page
         if let Some(url) = crate::ctl_browser::shortcut_url(id.as_str()) {
             drop(s);
@@ -3597,8 +3712,12 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
             });
         }
         // Closing from the recent apps ends the app and frees its memory
+        let native = native_app(id.as_str());
+        if let Some(a) = native {
+            native_run(a.2, Some("--quit"));
+        }
         #[cfg(feature = "native")]
-        if s.live {
+        if s.live && native.is_none() {
             if s.recents.iter().any(|r| r.id == id.as_str() && r.android) {
                 let last = !s.recents.iter().any(|r| r.android && r.id != id.as_str());
                 crate::ctl_wl::stop_android_apps(vec![id.to_string()], last);

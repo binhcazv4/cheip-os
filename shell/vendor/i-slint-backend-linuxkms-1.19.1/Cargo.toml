@@ -78,6 +78,7 @@ renderer-femtovg = [
     "glutin",
     "raw-window-handle",
 ]
+renderer-femtovg-hybris = ["i-slint-renderer-femtovg/opengl"]
 renderer-femtovg-wgpu = [
     "i-slint-renderer-femtovg/wgpu",
     "drm",

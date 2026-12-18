@@ -194,9 +194,9 @@ fn khz_label(k: u32) -> String {
 
 /// Refresh rate of the screen (Hz): the current display mode, 60 off the phone
 fn panel_hz() -> u32 {
-    #[cfg(feature = "device")]
+    #[cfg(any(feature = "device", feature = "device-sw"))]
     return i_slint_backend_linuxkms::panel_refresh_hz();
-    #[cfg(not(feature = "device"))]
+    #[cfg(not(any(feature = "device", feature = "device-sw")))]
     60
 }
 
@@ -232,7 +232,7 @@ pub fn apply_frame_rate(ui: &AppWindow, st: &State) {
     let g = ui.global::<Settings>();
     g.set_fps_choices(model(labels));
     g.set_fps_cur(opts.iter().position(|f| *f == cur).unwrap_or(0) as i32);
-    #[cfg(feature = "device")]
+    #[cfg(any(feature = "device", feature = "device-sw"))]
     i_slint_backend_linuxkms::set_frame_rate(cur);
 }
 

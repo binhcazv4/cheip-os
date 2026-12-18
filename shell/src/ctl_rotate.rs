@@ -133,7 +133,7 @@ fn turn(ui: &AppWindow, deg: u32) {
     if delta < -180 {
         delta += 360;
     }
-    #[cfg(feature = "device")]
+    #[cfg(any(feature = "device", feature = "device-sw"))]
     i_slint_backend_linuxkms::set_runtime_rotation(deg);
     let sh = ui.global::<Shell>();
     sh.set_landscape(deg == 90 || deg == 270);

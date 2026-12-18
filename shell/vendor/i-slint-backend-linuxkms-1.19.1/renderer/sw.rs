@@ -24,6 +24,7 @@ const SOFTWARE_RENDER_SUPPORTED_DRM_FOURCC_FORMATS: &[drm::buffer::DrmFourcc] = 
     drm::buffer::DrmFourcc::Xrgb8888,
     drm::buffer::DrmFourcc::Argb8888,
     drm::buffer::DrmFourcc::Bgra8888,
+    drm::buffer::DrmFourcc::Abgr8888,
     // drm::buffer::DrmFourcc::Rgba8888,
 
     // 16-bit formats
@@ -146,6 +147,40 @@ impl TargetPixel for DumbBufferPixelBgra8888 {
     }
 }
 
+// Bytes R,G,B,A in memory (mtkfb on the Galaxy J2 Prime)
+#[repr(transparent)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct DumbBufferPixelAbgr8888(pub u32);
+
+impl From<DumbBufferPixelAbgr8888> for PremultipliedRgbaColor {
+    #[inline]
+    fn from(pixel: DumbBufferPixelAbgr8888) -> Self {
+        let v = pixel.0;
+        PremultipliedRgbaColor { red: v as u8, green: (v >> 8) as u8, blue: (v >> 16) as u8, alpha: (v >> 24) as u8 }
+    }
+}
+
+impl From<PremultipliedRgbaColor> for DumbBufferPixelAbgr8888 {
+    #[inline]
+    fn from(p: PremultipliedRgbaColor) -> Self {
+        Self((p.alpha as u32) << 24 | (p.blue as u32) << 16 | (p.green as u32) << 8 | p.red as u32)
+    }
+}
+
+impl TargetPixel for DumbBufferPixelAbgr8888 {
+    fn blend(&mut self, color: PremultipliedRgbaColor) {
+        let mut x = PremultipliedRgbaColor::from(*self);
+        x.blend(color);
+        *self = x.into();
+    }
+    fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+        Self(0xff000000 | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32))
+    }
+    fn background() -> Self {
+        Self(0)
+    }
+}
+
 impl SoftwareRendererAdapter {
     #[allow(clippy::new_ret_no_self)]
     pub fn new(
@@ -209,6 +244,7 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
                     render_to_pixels::<DumbBufferPixelXrgb888>
                 }
                 drm::buffer::DrmFourcc::Bgra8888 => render_to_pixels::<DumbBufferPixelBgra8888>,
+                drm::buffer::DrmFourcc::Abgr8888 => render_to_pixels::<DumbBufferPixelAbgr8888>,
                 drm::buffer::DrmFourcc::Rgb565 => {
                     render_to_pixels::<i_slint_renderer_software::Rgb565Pixel>
                 }

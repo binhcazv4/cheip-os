@@ -19,6 +19,9 @@ pub struct LinuxFBDisplay {
     presenter: Arc<crate::display::noop_presenter::NoopPresenter>,
     first_frame: Cell<bool>,
     format: drm::buffer::DrmFourcc,
+    // j2prime: mtkfb shows the buffer at yoffset; pan to 0 after each copy
+    pan_fd: std::rc::Rc<std::os::fd::OwnedFd>,
+    pan_vinfo: RefCell<fb_var_screeninfo>,
 }
 
 impl LinuxFBDisplay {
@@ -82,11 +85,8 @@ impl LinuxFBDisplay {
                 }
                 // BGRX8888 / BGRA8888 - Blue(16), Green(8), Red(0)
                 (0, 8, 16, _) => {
-                    if vinfo.transp.length > 0 && vinfo.transp.offset == 24 {
-                        available_formats.push(drm::buffer::DrmFourcc::Bgra8888);
-                    } else {
-                        available_formats.push(drm::buffer::DrmFourcc::Bgrx8888);
-                    }
+                    // red at bit 0: bytes R,G,B,(A) in memory = DRM ABGR/XBGR8888
+                    available_formats.push(drm::buffer::DrmFourcc::Abgr8888);
                 }
                 // RGBA8888 - Red(24), Green(16), Blue(8), Alpha(0)
                 (24, 16, 8, 0) if vinfo.transp.length > 0 => {
@@ -164,7 +164,14 @@ impl LinuxFBDisplay {
         #[cfg(not(feature = "libseat"))]
         crate::calloop_backend::console::request_graphics_mode();
 
+        let pan_vinfo = unsafe {
+            let mut v: fb_var_screeninfo = std::mem::zeroed();
+            let _ = fbioget_vscreeninfo(fd.as_raw_fd(), &mut v as *mut _);
+            v
+        };
         Ok(Arc::new(Self {
+            pan_fd: fd.clone(),
+            pan_vinfo: RefCell::new(pan_vinfo),
             fb: RefCell::new(fb),
             back_buffer,
             width,
@@ -220,6 +227,14 @@ impl super::SoftwareBufferDisplay for LinuxFBDisplay {
         callback(self.back_buffer.borrow_mut().as_mut(), age, self.format)?;
 
         self.copy_to_framebuffer();
+        if std::env::var_os("SLINT_FB_PAN").is_some() {
+            let mut v = self.pan_vinfo.borrow_mut();
+            v.xoffset = 0;
+            v.yoffset = 0;
+            unsafe {
+                let _ = fbiopan_display(self.pan_fd.as_raw_fd(), &*v as *const _);
+            }
+        }
 
         Ok(())
     }
@@ -287,6 +302,7 @@ pub struct fb_var_screeninfo {
 }
 
 nix::ioctl_read_bad!(fbioget_vscreeninfo, FBIOGET_VSCREENINFO, fb_var_screeninfo);
+nix::ioctl_write_ptr_bad!(fbiopan_display, 0x4606, fb_var_screeninfo);
 
 const FBIOGET_FSCREENINFO: u32 = 0x4602;
 

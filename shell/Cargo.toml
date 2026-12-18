@@ -39,6 +39,18 @@ device = [
     "slint/renderer-software",
     "slint/software-renderer-path",
 ]
+# Vendor kernel senza DRM ma GPU via libhybris (J2 Prime, Mali blob)
+device-hybris = ["device-sw", "i-slint-backend-linuxkms/renderer-femtovg-hybris"]
+# Vendor kernel senza DRM (es. Galaxy J2 Prime, mtkfb): solo /dev/fb0 e CPU
+device-sw = [
+    "native",
+    "slint/backend-linuxkms",
+    "slint/backend-linuxkms-libinput",
+    "slint/backend-linuxkms-noseat",
+    "dep:i-slint-backend-linuxkms",
+    "slint/renderer-software",
+    "slint/software-renderer-path",
+]
 # Telefono con Skia (Ganesh GLES) sul pipe MDP: meno CPU per frame di FemtoVG
 device-skia = ["device", "slint/renderer-skia-opengl"]
 # Tutto ciò che parla col sistema: GStreamer, rete, tag audio

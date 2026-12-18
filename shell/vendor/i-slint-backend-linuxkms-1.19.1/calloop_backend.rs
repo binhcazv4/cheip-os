@@ -222,6 +222,8 @@ impl Backend {
             Some("skia-mdp") => crate::renderer::skia_mdp::SkiaMdpRendererAdapter::new,
             #[cfg(feature = "renderer-femtovg-wgpu")]
             Some("femtovg-wgpu") => crate::renderer::femtovg_wgpu::FemtoVGWgpuRendererAdapter::new,
+            #[cfg(all(feature = "renderer-femtovg-hybris", feature = "renderer-software"))]
+            Some("femtovg-hybris") => crate::renderer::femtovg_hybris::FemtoVGHybrisRendererAdapter::new,
             #[cfg(feature = "renderer-software")]
             Some("software") => crate::renderer::sw::SoftwareRendererAdapter::new,
             #[cfg(feature = "renderer-vello")]

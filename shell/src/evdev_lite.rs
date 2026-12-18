@@ -13,6 +13,11 @@ pub const FF_RUMBLE: u16 = 0x50;
 pub const KEY_VOLUMEDOWN: u16 = 114;
 pub const KEY_VOLUMEUP: u16 = 115;
 pub const KEY_POWER: u16 = 116;
+pub const KEY_HOME: u16 = 102;
+pub const KEY_BACK: u16 = 158;
+pub const KEY_HOMEPAGE: u16 = 172;
+/// Samsung touch key "recent apps"
+pub const KEY_RECENT: u16 = 254;
 
 const LONG: usize = std::mem::size_of::<libc::c_long>();
 const EVENT_SIZE: usize = 2 * LONG + 8;

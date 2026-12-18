@@ -320,7 +320,7 @@ pub fn start(ui: &AppWindow) {
     let _ = socket_now;
     prewarm_android();
     let g = ui.global::<Shell>();
-    #[cfg(feature = "device")]
+    #[cfg(any(feature = "device", feature = "device-sw"))]
     i_slint_backend_linuxkms::set_touch_hook(touch_hook);
     g.on_wl_touch(|kind, slot, x, y| {
         if kind == 2 {
@@ -1633,7 +1633,7 @@ thread_local! {
     static FINGERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg_attr(not(feature = "device"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "device", feature = "device-sw")), allow(dead_code))]
 fn touch_hook(kind: i32, slot: i32, x: f32, y: f32) {
     HOOK_ALIVE.with(|h| h.set(true));
     if !(0..32).contains(&slot) {
