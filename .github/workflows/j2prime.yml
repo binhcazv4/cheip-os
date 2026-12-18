@@ -6,6 +6,9 @@ on:
     paths: ['shell/**', '.github/workflows/j2prime.yml']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -47,3 +50,16 @@ jobs:
         with:
           name: cheip-shell-j2prime
           path: cheip-shell
+      # the phone downloads this itself (j2-shell-update): a release asset
+      # needs no login, an artifact does
+      - name: Compress for the phone
+        run: gzip -9 -k cheip-shell && sha256sum cheip-shell > cheip-shell.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: j2prime-latest
+          name: J2 Prime shell (latest)
+          prerelease: true
+          make_latest: false
+          files: |
+            cheip-shell.gz
+            cheip-shell.sha256
