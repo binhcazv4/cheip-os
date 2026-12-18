@@ -240,7 +240,10 @@ pub fn charger_online() -> Option<bool> {
     let dirs = class_dirs("power_supply");
     let mut seen = false;
     for d in &dirs {
-        if read_trim(d.join("type")).as_deref() == Some("Battery") {
+        // only real cable/charger supplies: the J2 Prime's s2mu005-charger
+        // (type Unknown) says online=1 with nothing plugged in, and OTG or
+        // power sharing are not a charger either
+        if !matches!(read_trim(d.join("type")).as_deref(), Some("Mains" | "USB" | "USB_DCP" | "USB_CDP" | "USB_ACA" | "USB_C" | "USB_PD" | "Wireless")) {
             continue;
         }
         if let Some(v) = read_trim(d.join("online")) {
@@ -707,7 +710,34 @@ pub fn set_key_lights(on: bool) {
     }
 }
 
+/// The panel level, written off the UI thread: only the latest value, by
+/// one worker at a time (a slider drag wrote sysfs on every step, 08/12)
 pub fn set_brightness(v: f32) {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    static WANT: AtomicU32 = AtomicU32::new(0);
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    WANT.store(v.to_bits(), Ordering::Relaxed);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("backlight".into()).spawn(|| {
+        let mut done = u32::MAX;
+        loop {
+            let w = WANT.load(Ordering::Relaxed);
+            if w == done {
+                BUSY.store(false, Ordering::SeqCst);
+                if WANT.load(Ordering::Relaxed) != done && !BUSY.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                return;
+            }
+            write_brightness(f32::from_bits(w));
+            done = w;
+        }
+    });
+}
+
+fn write_brightness(v: f32) {
     if let Some(d) = backlight_dir() {
         if let Some(max) = read_trim(d.join("max_brightness")).and_then(|m| m.parse::<f32>().ok()) {
             let val = ((v.clamp(0.02, 1.0)) * max).round() as i64;
@@ -989,7 +1019,17 @@ pub fn bt_connected() -> bool {
         .unwrap_or(false)
 }
 
+/// A device switch from the environment (set by the device's start script):
+/// "1" is on
+pub fn env_on(k: &str) -> bool {
+    std::env::var(k).is_ok_and(|v| v == "1")
+}
+
 pub fn has_cell() -> bool {
+    // CHEIP_NO_CELL: no SIM in this phone, no mobile network anywhere
+    if env_on("CHEIP_NO_CELL") {
+        return false;
+    }
     class_dirs("net").iter().any(|d| {
         let n = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         n.starts_with("rmnet") || n.starts_with("wwan")
@@ -1407,6 +1447,9 @@ fn mixer_control() -> Option<String> {
 pub fn pick_control(names: &[String]) -> Option<String> {
     // The Lumia codec card has no Master: its speaker path ends in RX4
     // (WCD9306) or RX3 (WCD9302, the Lumia 735)
+    // on/off switches are not a level (MTK: "Speaker_Amp_Switch")
+    let names: Vec<String> = names.iter().filter(|n| !n.ends_with("_Switch") && !n.ends_with(" Switch")).cloned().collect();
+    let names = &names[..];
     for want in ["Master", "A2DP", "RX4 Digital", "RX3 Digital", "Speaker", "PCM"] {
         // the codec names are exact: "Digital RX3 Digital" (PM660L) is not
         // the Lumia's "RX3 Digital" and does not drive a speaker there

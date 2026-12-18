@@ -162,6 +162,12 @@ pub const SYSTEM_APPS: [(&str, &str, bool); 22] = [
 /// Apps for hardware not every device has: they exist only where the device
 /// ships their helper
 pub fn supported(id: &str) -> bool {
+    // CHEIP_HIDE_APPS: system apps this device has no use for (a phone
+    // without a SIM: Phone, Messages), gone from the home, search and Store
+    static HIDE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if HIDE.get_or_init(|| std::env::var("CHEIP_HIDE_APPS").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).iter().any(|h| h == id) {
+        return false;
+    }
     match id {
         #[cfg(not(target_arch = "wasm32"))]
         // the screenshots show it on any machine (no infrared there)
@@ -863,7 +869,10 @@ pub fn on_key(k: crate::keys::Key) {
             let g = ui.global::<Shell>();
             if s.screen_off {
                 g.set_controls_open(false);
-                g.set_screen(ScreenId::Lock);
+                // CHEIP_NO_LOCK: no lock screen, power on goes straight back
+                if !NO_LOCK.with(|n| *n) {
+                    g.set_screen(ScreenId::Lock);
+                }
             }
             g.set_screen_off(s.screen_off);
             g.set_power_menu(false);
@@ -1404,11 +1413,17 @@ pub fn start_hw_thread() {
         std::thread::sleep(std::time::Duration::from_secs(30));
     });
     fn slow_round() {
-        android_slow_round();
+        // CHEIP_NO_ANDROID: no Waydroid on this device, nothing to ask
+        if !sys::env_on("CHEIP_NO_ANDROID") {
+            android_slow_round();
+        }
     }
     // the modem on its own, often: the SIM PIN screen must come up right
-    // after the start, not half a minute later
+    // after the start, not half a minute later. None without a SIM
     let _ = std::thread::Builder::new().name("modem".into()).spawn(|| loop {
+        if sys::env_on("CHEIP_NO_CELL") {
+            return;
+        }
         if let Ok(modem) = std::panic::catch_unwind(crate::modem::status) {
             let _ = std::panic::catch_unwind(|| crate::modem::keep_up(&modem));
             SLOW.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(modem);
@@ -2822,7 +2837,10 @@ fn set_pref_ui(ui: &AppWindow, k: &str, v: i32) {
         "saver_auto" => s.set_saver_auto(v),
         "standby_clean" => s.set_standby_clean(v != 0),
         "low_warn" => s.set_low_warn(v),
-        "nav_buttons" => s.set_nav_buttons(v != 0),
+        "nav_buttons" => {
+            s.set_nav_buttons(v == 1);
+            s.set_nav_off(v == 2);
+        }
         "w_show" => s.set_w_show(v != 0),
         // the widgets' look, saved as whole percents
         "hero_alpha" => s.set_hero_alpha(v.clamp(0, 100) as f32 / 100.0),
@@ -2964,12 +2982,29 @@ fn screen_timeout_tick(ui: &AppWindow) {
     }
 }
 
+thread_local! {
+    static NO_LOCK: bool = sys::env_on("CHEIP_NO_LOCK");
+}
+
 pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Shared {
     let st: Shared = Rc::new(RefCell::new(State::new(store, now, live)));
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     STATE.with(|s| *s.borrow_mut() = Some(st.clone()));
     {
         if live {
+            // CHEIP_NO_SPLASH: no boot animation; CHEIP_NO_LOCK: the home
+            // at once, no lock screen (the power menu offers recovery instead)
+            if sys::env_on("CHEIP_NO_SPLASH") {
+                ui.global::<Shell>().set_show_splash(false);
+            }
+            if sys::env_on("CHEIP_NO_ANDROID") {
+                ui.global::<Sys>().set_no_android(true);
+                ui.global::<crate::StoreG>().set_tab(2);
+            }
+            if NO_LOCK.with(|n| *n) {
+                ui.global::<Shell>().set_no_lock(true);
+                ui.global::<Shell>().set_screen(ScreenId::Home);
+            }
             let s = ui.global::<Sys>();
             s.set_has_backlight(sys::has_backlight());
             // the screen starts on: so do the lights of the hardware keys
@@ -3963,8 +3998,8 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         match id.as_str() {
             // the dark screen with the wheel first, the helper off the UI
             // thread (it saves the boot files before the power goes)
-            "off" | "reboot" => {
-                let how = if id.as_str() == "off" { "off" } else { "reboot" };
+            "off" | "reboot" | "recovery" => {
+                let how = match id.as_str() { "off" => "off", "recovery" => "recovery", _ => "reboot" };
                 if let Some(ui) = ui_handle() {
                     ui.global::<Shell>().set_powering(how.into());
                 }

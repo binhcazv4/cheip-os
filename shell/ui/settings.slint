@@ -328,8 +328,8 @@ export component SettingsApp inherits Rectangle {
                     MainRow { first: true; icon: Icons.lock-f; hue: 0; label: @tr("Security & lock screen"); detail: @tr("PIN, pattern, lock screen shortcuts"); clicked => { Settings.open-page("security"); } }
                     MainRow { last: true; icon: Icons.location-f; hue: 0; label: @tr("Location"); detail: @tr("GPS"); clicked => { Settings.open-page("location"); } }
                     Rectangle { height: 14px; }
-                    MainRow { first: true; icon: Icons.android-f; hue: 1; label: @tr("Android apps"); detail: Sys.android-phase == "download" ? @tr("Downloading") : Sys.android-phase == "setup" ? @tr("Setting up") : Sys.android-phase == "starting" ? @tr("Starting") : Sys.android-running ? @tr("Running") : Sys.android-ready ? @tr("Suspended") : @tr("Not set up"); clicked => { Settings.open-page("android"); } }
-                    MainRow { icon: Icons.phone-device; hue: 1; label: @tr("System"); detail: @tr("Languages, time, reset"); clicked => { Settings.open-page("system"); } }
+                    if !Sys.no-android: MainRow { first: true; icon: Icons.android-f; hue: 1; label: @tr("Android apps"); detail: Sys.android-phase == "download" ? @tr("Downloading") : Sys.android-phase == "setup" ? @tr("Setting up") : Sys.android-phase == "starting" ? @tr("Starting") : Sys.android-running ? @tr("Running") : Sys.android-ready ? @tr("Suspended") : @tr("Not set up"); clicked => { Settings.open-page("android"); } }
+                    MainRow { first: Sys.no-android; icon: Icons.phone-device; hue: 1; label: @tr("System"); detail: @tr("Languages, time, reset"); clicked => { Settings.open-page("system"); } }
                     MainRow { icon: Icons.update-f; hue: 1; label: @tr("System update"); detail: Sys.update-available ? @tr("Update available: ") + Sys.update-version : @tr("Cheip OS ") + Sys.version; clicked => { Settings.open-page("update"); } }
                     MainRow { last: true; icon: Icons.info-f; hue: 1; label: @tr("About ") + Sys.dev; detail: Sys.model; clicked => { Settings.open-page("about"); } }
                 }
@@ -549,7 +549,8 @@ export component SettingsApp inherits Rectangle {
         MainRow { last: true; icon: Icons.nightlight-f; hue: 1; label: @tr("Night Light settings"); detail: @tr("Intensity and schedule"); clicked => { Settings.row-clicked("nav:nightlight"); } }
         Header { text: @tr("   System navigation"); }
         RadioRow { first: true; label: @tr("3-button navigation"); on: Sys.nav-buttons; clicked => { Sys.pref("nav_buttons", 1); } }
-        RadioRow { label: @tr("Gesture navigation"); on: !Sys.nav-buttons; clicked => { Sys.pref("nav_buttons", 0); } }
+        RadioRow { label: @tr("Gesture navigation"); on: !Sys.nav-buttons && !Sys.nav-off; clicked => { Sys.pref("nav_buttons", 0); } }
+        RadioRow { label: @tr("Off (hardware keys)"); on: Sys.nav-off; clicked => { Sys.pref("nav_buttons", 2); } }
         MainRow { last: true; icon: Icons.gesture-f; hue: 3; label: @tr("Gestures"); detail: @tr("What pressing power twice opens"); clicked => { Settings.row-clicked("nav:gestures"); } }
         Header { text: @tr("   Display size"); }
         // everything on the screen smaller or larger: a step of this screen's own scale
@@ -735,8 +736,8 @@ export component SettingsApp inherits Rectangle {
             max-frac: Settings.storage-rows.length > 0 ? max(0.0001, Settings.storage-top) : 1;
         }
         Header { text: @tr("   Memory"); }
-        InfoItem { first: true; label: @tr("Memory (RAM)"); value: Sys.mem-used + " of " + Sys.mem-total + " MB in use"; }
-        InfoItem { last: true; label: @tr("Android apps"); value: Sys.mem-android + " MB"; }
+        InfoItem { first: true; last: Sys.no-android; label: @tr("Memory (RAM)"); value: Sys.mem-used + " of " + Sys.mem-total + " MB in use"; }
+        if !Sys.no-android: InfoItem { last: true; label: @tr("Android apps"); value: Sys.mem-android + " MB"; }
     }
 
     ap := Page {

@@ -2,7 +2,7 @@
 // for touch, the Cheip apps (each with its page and version). Every size
 // follows the window width (any screen)
 import { Theme } from "theme.slint";
-import { StoreG, StoreItem, Shell } from "data.slint";
+import { StoreG, StoreItem, Shell, Sys } from "data.slint";
 import { Icon, Icons, StatusBar, Title, PillButton, Segmented, EmptyState, Field, AppGear, CheipLoader, Switch } from "components.slint";
 
 // The app's picture: its icon, or the system glyph on a tinted tile
@@ -202,7 +202,8 @@ export component StoreApp inherits Rectangle {
         property <length> rh: root.height < 420px ? 44px : 52px;
         x: 12px; y: root.height < 420px ? 148px : 152px; width: root.lx - 24px; spacing: root.height < 420px ? 2px : 4px; alignment: start;
         for t[i] in [{ l: "Android", g: Icons.android-f }, { l: "Linux", g: Icons.code-f }, { l: "System", g: Icons.app-settings }]: Rectangle {
-            height: parent.rh; border-radius: parent.rh / 2;
+            visible: !Sys.no-android || i == 2;
+            height: self.visible ? parent.rh : 0px; border-radius: parent.rh / 2;
             background: StoreG.tab == i && !root.searching ? Theme.secondary-container : rt.pressed ? Theme.state-pressed : transparent;
             Icon { x: 18px; d: t.g; size: 22px; tint: StoreG.tab == i && !root.searching ? Theme.on-secondary-container : Theme.on-surface-variant; }
             Text { x: 54px; text: t.l; vertical-alignment: center; height: parent.height; color: StoreG.tab == i && !root.searching ? Theme.on-secondary-container : Theme.on-surface; font-family: Theme.body; font-size: 15px; font-weight: 600; }
@@ -251,9 +252,9 @@ export component StoreApp inherits Rectangle {
     property <length> tabs-y: 152px;
     if !root.searching && !root.wide: Segmented {
         x: 16px; y: root.tabs-y; width: root.width - 32px;
-        items: ["Android", "Linux", "System"];
-        selected: StoreG.tab;
-        picked(i) => { StoreG.tab = i; }
+        items: Sys.no-android ? ["System"] : ["Android", "Linux", "System"];
+        selected: Sys.no-android ? 0 : StoreG.tab;
+        picked(i) => { StoreG.tab = Sys.no-android ? 2 : i; }
     }
     property <length> bar-y: root.wide ? 40px : root.searching ? 152px : root.tabs-y + 52px;
     if StoreG.state != "": Rectangle {

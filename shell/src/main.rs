@@ -4,6 +4,37 @@ use cheip_shell::AppWindow;
 use slint::ComponentHandle;
 
 fn main() -> Result<(), slint::PlatformError> {
+    // `cheip-shell --reboot-to recovery`: the helper's way to restart into
+    // recovery (busybox reboot takes no argument). Root only
+    #[cfg(all(feature = "native", target_os = "linux"))]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some("--reboot-to") {
+            let arg = std::ffi::CString::new(args.get(2).cloned().unwrap_or_default()).unwrap_or_default();
+            unsafe {
+                libc::sync();
+                // LINUX_REBOOT_CMD_RESTART2 with the target as its argument
+                libc::syscall(libc::SYS_reboot, 0xfee1deadu32 as libc::c_long, 672274793 as libc::c_long, 0xA1B2C3D4u32 as libc::c_long, arg.as_ptr());
+            }
+            eprintln!("cheip-shell: reboot failed: {}", std::io::Error::last_os_error());
+            std::process::exit(1);
+        }
+        // a panic leaves its message and where it happened in a file of its
+        // own (CHEIP_CRASH_LOG), not lost in the middle of the shell log
+        if let Ok(path) = std::env::var("CHEIP_CRASH_LOG") {
+            let prev = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let bt = std::backtrace::Backtrace::force_capture();
+                let when = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+                let thread = std::thread::current().name().unwrap_or("?").to_string();
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                    use std::io::Write;
+                    let _ = writeln!(f, "== {when} thread {thread}: {info}\n{bt}");
+                }
+                prev(info);
+            }));
+        }
+    }
     // Sul telefono il backend arriva da SLINT_BACKEND (linuxkms-femtovg o linuxkms-software),
     // impostato dal servizio di avvio in base alla presenza della GPU.
     // The shell's code never goes out of RAM: with Android running the phone

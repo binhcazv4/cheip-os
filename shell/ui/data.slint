@@ -107,6 +107,11 @@ export global Sys {
     callback standby-pick(string);
     // System navigation: true = Back/Home/Recents buttons, false = gestures
     in-out property <bool> nav-buttons: false;
+    // neither buttons nor the gesture bar: the phone's own keys (J2 Prime)
+    in-out property <bool> nav-off: false;
+    // no Android layer on this device (CHEIP_NO_ANDROID): its pages and the
+    // Store's Android and Linux shelves are gone, the Store shows System apps
+    in property <bool> no-android: false;
     // Home widget: which tiles it shows (Settings > Wallpaper & style)
     in-out property <bool> w-show: false;
     // the big home widget: clock and up to three things chosen
@@ -316,6 +321,9 @@ export global Shell {
     in-out property <bool> power-menu: false;
     // "off" or "reboot" while the phone shuts down: a full screen with the wheel
     in-out property <string> powering: "";
+    // no lock screen on this device (CHEIP_NO_LOCK): the power menu's third
+    // pill restarts into recovery instead
+    in property <bool> no-lock: false;
     callback power-action(string);
     callback unlock();
     callback search(string);

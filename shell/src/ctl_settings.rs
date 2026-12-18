@@ -681,7 +681,9 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
             }
             let n = catalog().len();
             v.push(nav("nav:apps_all", &format!("See all {n} apps"), "", i.get_apps()));
-            v.push(nav("nav:android", "Android apps", "Waydroid layer", i.get_android_f()));
+            if !sys::env_on("CHEIP_NO_ANDROID") {
+                v.push(nav("nav:android", "Android apps", "Waydroid layer", i.get_android_f()));
+            }
             ("Apps".into(), v)
         }
         "apps_all" => {
@@ -848,7 +850,8 @@ fn build(ui: &AppWindow, st: &State, page: &str) -> (String, Vec<SRow>) {
         "gestures" => ("Gestures".into(), vec![
             h("System navigation"),
             radio("navbtn:1", "3-button navigation", ui.global::<Sys>().get_nav_buttons()),
-            radio("navbtn:0", "Gesture navigation", !ui.global::<Sys>().get_nav_buttons()),
+            radio("navbtn:0", "Gesture navigation", !ui.global::<Sys>().get_nav_buttons() && !ui.global::<Sys>().get_nav_off()),
+            radio("navbtn:2", "Off (hardware keys)", ui.global::<Sys>().get_nav_off()),
             h("Quick actions"),
             val("opt:powerapp", "Press power twice", &format!("Opens: {}", opt(st, "powerapp"))),
         ]),

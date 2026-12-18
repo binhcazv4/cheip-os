@@ -474,13 +474,13 @@ export component AppWindow inherits Window {
     }
 
     // Gesture mode: swipe in from the left or right edge = back
-    if root.unlocked && !root.kb-open && !Sys.nav-buttons: TouchArea {
+    if root.unlocked && !root.kb-open && !Sys.nav-buttons && !Sys.nav-off: TouchArea {
         x: 0; width: 18px; y: 60px; height: root.height - 120px;
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.up && self.mouse-x - self.pressed-x > 70px) { rotwrap.go-back(); }
         }
     }
-    if root.unlocked && !root.kb-open && !Sys.nav-buttons: TouchArea {
+    if root.unlocked && !root.kb-open && !Sys.nav-buttons && !Sys.nav-off: TouchArea {
         x: root.width - 18px; width: 18px; y: 60px; height: root.height - 120px;
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.up && self.pressed-x - self.mouse-x > 70px) { rotwrap.go-back(); }
@@ -489,7 +489,7 @@ export component AppWindow inherits Window {
 
     // Gesture navigation (chosen in Settings): short swipe up = home, long = recents.
     // Lite: the app does not follow the finger, the gesture is judged on release
-    if root.unlocked && !root.kb-open && !Sys.nav-buttons: gbar := Rectangle {
+    if root.unlocked && !root.kb-open && !Sys.nav-buttons && !Sys.nav-off: gbar := Rectangle {
         // a turned phone is only 360 px tall: a slightly taller strip than
         // upright and a shorter swipe for the recent apps (170 px was half
         // the screen). Not more: at 84 px it took every scroll that began in
@@ -945,7 +945,7 @@ export component AppWindow inherits Window {
             for item in [
                 { id: "off", label: @tr("Power off"), icon: Icons.power-f },
                 { id: "reboot", label: @tr("Restart"), icon: Icons.restart-f },
-                { id: "lock", label: @tr("Lock"), icon: Icons.lock-f },
+                { id: Shell.no-lock ? "recovery" : "lock", label: Shell.no-lock ? @tr("Restart to recovery") : @tr("Lock"), icon: Shell.no-lock ? Icons.restart-f : Icons.lock-f },
             ]: Rectangle {
                 height: 76px;
                 border-radius: 38px;
@@ -972,7 +972,7 @@ export component AppWindow inherits Window {
         CheipLoader { x: (parent.width - 64px) / 2; y: parent.height / 2 - 60px; size: 64px; tint: #9ef2e0; }
         Text {
             y: parent.height / 2 + 22px; width: parent.width; horizontal-alignment: center;
-            text: Shell.powering == "reboot" ? @tr("Restarting") : @tr("Powering off");
+            text: Shell.powering == "off" ? @tr("Powering off") : @tr("Restarting");
             color: #e8efec; font-family: Theme.display; font-size: 22px; font-weight: 500;
         }
     }
