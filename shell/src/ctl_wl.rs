@@ -1539,7 +1539,38 @@ pub fn key(ui: &AppWindow, t: &str) -> bool {
     }
     use slint::platform::Key;
     let code = |k: Key| -> String { slint::SharedString::from(k).to_string() };
-    let m = if t == code(Key::Backspace) {
+    // Ctrl / Alt from the terminal row: held for this one key
+    let kb = ui.global::<crate::Kbd>();
+    let mut mods = Vec::new();
+    if kb.get_ctrl() {
+        mods.push(29);
+    }
+    if kb.get_alt() {
+        mods.push(56);
+    }
+    if !mods.is_empty() {
+        kb.set_ctrl(false);
+        kb.set_alt(false);
+        let one = {
+            let mut c = t.chars();
+            match (c.next(), c.next()) {
+                (Some(ch), None) => wl::keycode(ch),
+                _ => None,
+            }
+        };
+        let special = if t == code(Key::Escape) { Some(1) } else if t == code(Key::Tab) { Some(15) } else if t == code(Key::Backspace) { Some(14) }
+            else if t == code(Key::LeftArrow) { Some(105) } else if t == code(Key::RightArrow) { Some(106) }
+            else if t == code(Key::UpArrow) { Some(103) } else if t == code(Key::DownArrow) { Some(108) } else { None };
+        if let Some(k) = special.or(one.map(|(k, shift)| { if shift { mods.push(42); } k })) {
+            send(ToWl::Chord(mods, k));
+            return true;
+        }
+    }
+    let m = if t == code(Key::Escape) {
+        ToWl::Key(1)
+    } else if t == code(Key::Tab) || t == "\t" {
+        ToWl::Key(15)
+    } else if t == code(Key::Backspace) {
         ToWl::Key(14)
     } else if t == "\n" || t == "\r" || t == code(Key::Return) {
         ToWl::Key(28)
