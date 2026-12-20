@@ -130,6 +130,10 @@ impl FullscreenWindowAdapter {
     }
 
     pub fn render_if_needed(self: Rc<Self>) -> Result<(), PlatformError> {
+        // Cheip OS: panel off, nothing to draw; the redraw waits for it
+        if crate::screen_blanked() {
+            return Ok(());
+        }
         // Cheip OS: frame rate cap. The redraw stays requested and a timer
         // wakes the loop when the frame may be drawn
         if self.redraw_requested.get() {
@@ -182,6 +186,9 @@ impl FullscreenWindowAdapter {
     }
 
     pub fn flush_unless_frame_follows(&self) -> Result<(), PlatformError> {
+        if crate::screen_blanked() {
+            return Ok(());
+        }
         // a frame deferred by the frame rate cap does not follow right away:
         // the one drawn last goes on the screen now
         if !self.deferred.get()

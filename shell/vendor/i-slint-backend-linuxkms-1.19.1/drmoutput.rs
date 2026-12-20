@@ -238,7 +238,7 @@ impl DrmOutput {
 
         //eprintln!("mode {}/{}", width, height);
 
-        Ok(Self {
+        let out = Self {
             drm_device,
             connector,
             mode,
@@ -247,7 +247,15 @@ impl DrmOutput {
             page_flip_state: Default::default(),
             #[cfg(skia_wgpu_30)]
             fenced_flips: Default::default(),
-        })
+        };
+        BLANK_TARGET.with(|t| {
+            *t.borrow_mut() = Some((
+                out.drm_device.clone(),
+                out.connector.handle(),
+                out.page_flip_state.clone(),
+            ))
+        });
+        Ok(out)
     }
 
     /// Posts `framebuffer_handle` and keeps `front_buffer` alive until the flip completes.
@@ -673,3 +681,60 @@ fn select_requested_mode(
 
 #[cfg(test)]
 mod mode_tests;
+
+// ---- Cheip OS: panel off through DRM (DPMS) while the screen is off ----------
+
+thread_local! {
+    static BLANK_TARGET: RefCell<Option<(SharedFd, drm::control::connector::Handle, Rc<RefCell<PageFlipState>>)>> =
+        const { RefCell::new(None) };
+}
+static BLANKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True while the panel is off: nothing is drawn or flipped.
+pub fn screen_blanked() -> bool {
+    BLANKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Turns the panel off (DPMS off: CRTC, DSI link and panel power down) or back
+/// on. Must run on the thread that created the output (the UI thread).
+/// Returns false when there is no output or the driver refused.
+pub fn set_screen_blank(off: bool) -> bool {
+    BLANK_TARGET.with(|t| {
+        let t = t.borrow();
+        let Some((fd, conn, flip)) = t.as_ref() else { return false };
+        if off {
+            // let the frame in flight land first: a flip pending on a CRTC
+            // that goes off never completes
+            if matches!(*flip.borrow(), PageFlipState::WaitingForPageFlip { .. }) {
+                for _ in 0..10 {
+                    let done = fd
+                        .receive_events()
+                        .map(|mut it| it.any(|e| matches!(e, drm::control::Event::PageFlip(..))))
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                }
+                flip.replace(PageFlipState::ReadyForNextBuffer);
+            }
+        }
+        let Ok(props) = fd.get_properties(*conn) else { return false };
+        let (ids, _) = props.as_props_and_values();
+        let Some(dpms) = ids.iter().copied().find(|h| {
+            fd.get_property(*h).map(|i| i.name().to_bytes() == b"DPMS").unwrap_or(false)
+        }) else {
+            return false;
+        };
+        // DRM_MODE_DPMS_ON = 0, DRM_MODE_DPMS_OFF = 3
+        if let Err(e) = fd.set_property(*conn, dpms, if off { 3 } else { 0 }) {
+            eprintln!("cheip: DPMS {} failed: {e}", if off { "off" } else { "on" });
+            return false;
+        }
+        BLANKED.store(off, std::sync::atomic::Ordering::Relaxed);
+        if !off {
+            // the next frame does a full modeset instead of a flip
+            flip.replace(PageFlipState::NoFrameBufferPosted);
+        }
+        true
+    })
+}

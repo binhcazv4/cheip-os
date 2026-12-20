@@ -66,6 +66,17 @@ mod display;
 /// Cheip OS: turn the screen at runtime (auto-rotate)
 #[cfg(target_os = "linux")]
 pub use display::set_runtime_rotation;
+/// Cheip OS: panel off/on through DPMS
+#[cfg(all(target_os = "linux", feature = "drm"))]
+pub use drmoutput::{screen_blanked, set_screen_blank};
+#[cfg(not(all(target_os = "linux", feature = "drm")))]
+pub fn screen_blanked() -> bool {
+    false
+}
+#[cfg(not(all(target_os = "linux", feature = "drm")))]
+pub fn set_screen_blank(_off: bool) -> bool {
+    false
+}
 pub use display::{frame_rate, hold_full_rate, note_input, panel_refresh_hz, set_frame_rate};
 #[cfg(target_os = "linux")]
 pub use calloop_backend::{is_touch_dispatch, set_activity_hook, set_clipboard_hook, set_key_hook, set_touch_hook};

@@ -500,7 +500,8 @@ pub fn wire(ui: &AppWindow, st: &Shared) {
         let mut c = c.borrow_mut();
         push_timer(ui, &c);
         push_sw(ui, &c);
-        if !crate::arch::enabled() {
+        // no clock app on this device: no alarm check every second
+        if !crate::arch::enabled() && !crate::controller::hidden_by_device("clock") {
             let t = slint::Timer::default();
             let st2 = st.clone();
             t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || check_alarms(&st2));

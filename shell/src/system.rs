@@ -689,10 +689,30 @@ pub fn brightness() -> Option<f32> {
 
 /// Spegne o riaccende il pannello (bl_power: 0 acceso, 4 spento)
 pub fn set_screen(on: bool) {
+    // Cheip OS (V50S): the panel itself goes off (DPMS: CRTC, DSI link and
+    // panel power down, nothing drawn) instead of only the backlight.
+    // CHEIP_NO_DPMS=1 keeps the old backlight-only way.
+    #[cfg(feature = "device")]
+    let dpms = std::env::var("CHEIP_NO_DPMS").map(|v| v != "1").unwrap_or(true);
+    #[cfg(feature = "device")]
+    if on && dpms {
+        if i_slint_backend_linuxkms::screen_blanked() {
+            let ok = i_slint_backend_linuxkms::set_screen_blank(false);
+            eprintln!("screen: DPMS on -> {}", if ok { "ok" } else { "failed" });
+            if let Some(ui) = crate::controller::ui_handle() {
+                slint::ComponentHandle::window(&ui).request_redraw();
+            }
+        }
+    }
     if let Some(d) = backlight_dir() {
         let _ = fs::write(d.join("bl_power"), if on { "0" } else { "4" });
     }
     set_key_lights(on);
+    #[cfg(feature = "device")]
+    if !on && dpms {
+        let ok = i_slint_backend_linuxkms::set_screen_blank(true);
+        eprintln!("screen: DPMS off -> {}", if ok { "ok" } else { "failed" });
+    }
 }
 
 /// The light of the hardware keys (capacitive Menu and Back beside Home,

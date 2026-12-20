@@ -212,8 +212,16 @@ pub static REMOVED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 /// Optional Cheip apps the user added from the Store (prefs "optional_on")
 pub static OPTIONAL_ON: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// Apps the device turns off entirely (CHEIP_HIDE_APPS=calendar,clock):
+/// hidden everywhere and their background timers never start
+pub fn hidden_by_device(id: &str) -> bool {
+    static H: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    H.get_or_init(|| std::env::var("CHEIP_HIDE_APPS").unwrap_or_default().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+        .iter().any(|x| x == id)
+}
+
 pub fn removed(id: &str) -> bool {
-    if !supported(id) {
+    if !supported(id) || hidden_by_device(id) {
         return true;
     }
     if OPTIONAL_APPS.contains(&id) {
@@ -1538,7 +1546,7 @@ pub fn start_plug_watch() {
             n = n.wrapping_add(1);
             // screen off: a look a second is enough, the CPU can sleep
             let off = std::path::Path::new("/run/cheip-screen-off").exists();
-            std::thread::sleep(std::time::Duration::from_millis(if off { 1000 } else { 250 }));
+            std::thread::sleep(std::time::Duration::from_millis(if off { 5000 } else { 1000 }));
         }
     });
 }
@@ -4446,7 +4454,7 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
                 screen_timeout_tick(&ui);
                 // calendar reminders: twice a minute is on time and costs nothing
                 thread_local! { static TICK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-                if TICK.with(|t| { let n = t.get().wrapping_add(1); t.set(n); n % 20 == 1 }) || ui.global::<Shell>().get_screen_off() {
+                if !hidden_by_device("calendar") && (TICK.with(|t| { let n = t.get().wrapping_add(1); t.set(n); n % 20 == 1 }) || ui.global::<Shell>().get_screen_off()) {
                     calendar_reminders(&ui);
                 }
             }
@@ -4497,10 +4505,10 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
     if live && !crate::arch::enabled() {
         start_plug_watch();
         let w = ui.as_weak();
-        plug.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+        plug.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
             if let Some(ui) = w.upgrade() {
                 thread_local! { static PL_OFF: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-                if ui.global::<Shell>().get_screen_off() && PL_OFF.with(|t| { let n = t.get().wrapping_add(1); t.set(n); n % 4 != 0 }) {
+                if ui.global::<Shell>().get_screen_off() && PL_OFF.with(|t| { let n = t.get().wrapping_add(1); t.set(n); n % 5 != 0 }) {
                     return;
                 }
                 check_plug(&ui);
