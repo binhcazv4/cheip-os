@@ -5,8 +5,15 @@ name: Shell aarch64 (V50S, native)
 # artifact together with its sha256.
 on:
   push:
-    branches: [v50s-aarch64, v50s-arch-kbd]
+    branches: [v50s-aarch64, v50s-aarch64-new, v50s-arch-kbd]
   workflow_dispatch:
+
+# Compiler cache: sccache (the Rust/C equivalent of ccache) kept in the
+# GitHub Actions cache between runs, on top of rust-cache's target dir.
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   build:
@@ -20,13 +27,19 @@ jobs:
             libfontconfig1-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libdrm-dev libseat-dev \
             libegl-dev libgles-dev
       - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.9
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: shell
           key: aarch64-v50s
+          # keep the cache even when the build fails, so the next try is fast
+          cache-on-failure: true
       - name: Build
         working-directory: shell
         run: cargo build --release --no-default-features --features device --bin cheip-shell
+      - name: Compiler cache stats
+        if: always()
+        run: sccache --show-stats
       - name: Package
         run: |
           mkdir -p out && cp shell/target/release/cheip-shell out/
