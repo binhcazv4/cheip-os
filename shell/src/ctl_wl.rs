@@ -1149,6 +1149,11 @@ fn denied_devices(cam: bool, mic: bool) -> Vec<String> {
     if cam {
         for e in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().to_string();
+            // devices only: udev's /dev/media/by-path is a folder, and
+            // binding /dev/null over it stopped every app at start
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(true) {
+                continue;
+            }
             if n.starts_with("video") || n.starts_with("media") || n.starts_with("v4l-subdev") {
                 deny(e.path());
             }
@@ -1166,7 +1171,11 @@ fn denied_devices(cam: bool, mic: bool) -> Vec<String> {
 }
 
 fn spawn_app(app: &str, prog: &str, args: &[String], socket: &str) {
-    let boxed = if app.starts_with("linux.") {
+    // The Arch session is a Linux computer: its apps (Console first) see the
+    // real home and devices, as before the per-app sandbox
+    let boxed = if app.starts_with("linux.") && crate::arch::enabled() {
+        None
+    } else if app.starts_with("linux.") {
         // camera and microphone only for the apps allowed in their Store page
         sandbox_args("").map(|mut a| {
             a.extend(own_home(app));
