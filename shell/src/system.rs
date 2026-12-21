@@ -890,6 +890,27 @@ pub fn android_booted() -> bool {
 }
 
 pub fn radio(kind: &str, on: bool) {
+    // wpa_supplicant systems (the V50S Arch session): rfkill and BlueZ
+    // through the V50S helper, Wi-Fi on wpa_supplicant's socket
+    if crate::wpa::available() {
+        match kind {
+            "wifi" => {
+                std::thread::spawn(move || crate::wpa::set_radio(on));
+            }
+            "bluetooth" => {
+                std::thread::spawn(move || {
+                    helper(&["bt", if on { "on" } else { "off" }]);
+                });
+            }
+            "all" => {
+                std::thread::spawn(move || {
+                    helper(&["airplane", if on { "off" } else { "on" }]);
+                });
+            }
+            _ => {}
+        }
+        return;
+    }
     if crate::arch::enabled() && matches!(kind, "bluetooth" | "all" | "wwan") {
         if kind == "all" {
             radio("wifi", on);
@@ -1115,6 +1136,9 @@ pub fn self_ticks() -> Option<u64> {
 }
 
 pub fn wifi_on() -> bool {
+    if crate::wpa::available() {
+        return crate::wpa::radio_on();
+    }
     Command::new("nmcli")
         .args(["radio", "wifi"])
         .output()
@@ -1242,6 +1266,10 @@ pub fn parse_wifi(s: &str) -> Vec<WifiNet> {
 /// After Wi-Fi is switched on: join the saved network with the strongest
 /// signal (NetworkManager alone picks the last used one, maybe out of range)
 pub fn wifi_autoconnect() {
+    // wpa_supplicant roams between its saved networks by itself
+    if crate::wpa::available() {
+        return;
+    }
     let out = |args: &[&str]| Command::new("nmcli").args(args).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     // Saved Wi-Fi profiles: uuid and the SSID they are for
@@ -1279,6 +1307,9 @@ pub fn wifi_autoconnect() {
 /// off channel while associated (that hung the whole phone), so when
 /// connected the list is NetworkManager's last one
 pub fn wifi_scan() -> Vec<WifiNet> {
+    if crate::wpa::available() {
+        return crate::wpa::scan();
+    }
     let rescan = if wifi_connected() { "no" } else { "yes" };
     Command::new("nmcli")
         .args(["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", rescan])
@@ -1334,6 +1365,9 @@ pub fn saver_words() -> String {
 }
 
 pub fn wifi_connect(ssid: &str, password: &str) -> Result<(), String> {
+    if crate::wpa::available() {
+        return crate::wpa::connect(ssid, password);
+    }
     if password.is_empty() {
         let out = Command::new("nmcli").args(["dev", "wifi", "connect", ssid]).output().map_err(|_| "NetworkManager not available".to_string())?;
         return if out.status.success() { Ok(()) } else { Err("Connection failed".into()) };

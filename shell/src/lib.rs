@@ -86,6 +86,7 @@ pub mod ctl_remote;
 pub mod ctl_audio;
 pub mod sensorproxy;
 pub mod system;
+pub mod wpa;
 pub mod update;
 pub mod web;
 #[cfg(feature = "native")]
