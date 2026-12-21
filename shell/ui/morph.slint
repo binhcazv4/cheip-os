@@ -479,11 +479,22 @@ export component MorphHome inherits Rectangle {
         property <length> cw: (root.width - 2 * root.pad) / 4;
         for a[i] in Shell.apps: Rectangle {
             x: root.pad + mod(i, 4) * parent.cw; y: 24px + floor(i / 4) * 100px; width: parent.cw; height: 96px;
-            AppIcon {
+            ic := AppIcon {
                 x: (parent.width - 60px) / 2; y: 0; size: 60px; app: a;
-                activated(x, y, s) => {
+                interactive: false;
+                pressed: cell.pressed && !root.decided;
+            }
+            // the whole cell: a tap opens, a drag from here still closes the apps
+            cell := TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                    if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+                }
+                moved => { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                clicked => {
+                    if (root.decided) { return; }
                     if (a.name == "DeskBot" || a.id == "deskbot" || a.id == "linux.org.cheip.DeskBot") { MorphG.open-deskbot(); root.go-home(); return; }
-                    Shell.open-app(a.id, x, y, s);
+                    Shell.open-app(a.id, ic.absolute-position.x, ic.absolute-position.y, 60px);
                     root.mode = 0; root.p = 0;
                 }
             }
@@ -555,7 +566,14 @@ export component MorphHome inherits Rectangle {
                 x: 46px; width: parent.width - 54px; overflow: elide; vertical-alignment: center;
                 text: t.label; color: t.on ? #000000 : #ffffff; font-family: Theme.body; font-size: 13px;
             }
-            TouchArea { clicked => { Sys.toggle(t.id); root.react(1, 600ms); } }
+            TouchArea {
+                pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+                    }
+                    moved => { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                clicked => { if (!root.decided) { Sys.toggle(t.id); root.react(1, 600ms); } }
+            }
         }
         // the eyes' own options and the power menu
         property <length> orow: root.top + 236px + ceil(Sys.toggles.length / 3) * 84px + 8px;
@@ -622,16 +640,25 @@ export component MorphHome inherits Rectangle {
                 }
                 if !r.has-shot: Icon { size: 48px; d: r.glyph; tint: #ffffff; }
                 cd := TouchArea {
-                    // swipe a card up to close the app; a tap opens it
-                    moved => { parent.lift = self.mouse-y - self.pressed-y; }
+                    // up: close the app; sideways: the surface's own gesture;
+                    // a tap opens it
+                    property <bool> lifting: false;
+                    moved => {
+                        let ddx = self.mouse-x - self.pressed-x;
+                        let ddy = self.mouse-y - self.pressed-y;
+                        if (!self.lifting && !root.dragging && abs(ddy) > 10px && abs(ddy) > abs(ddx)) { self.lifting = true; }
+                        if (self.lifting) { parent.lift = ddy; } else { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                    }
                     pointer-event(ev) => {
-                        if (ev.kind == PointerEventKind.up) {
-                            if (parent.lift < -120px) { Shell.close-recent(r.id); }
+                        if (ev.kind == PointerEventKind.down) { self.lifting = false; root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                            if (self.lifting && parent.lift < -120px) { Shell.close-recent(r.id); }
                             parent.lift = 0px;
+                            if (!self.lifting) { root.g-up(); }
                         }
                     }
                     clicked => {
-                        if (abs(parent.lift) < 8px) {
+                        if (!self.lifting && !root.decided) {
                             Shell.open-app(r.id, self.absolute-position.x, self.absolute-position.y, parent.width);
                             root.mode = 0; root.p = 0;
                         }
@@ -696,16 +723,25 @@ export component MorphHome inherits Rectangle {
                     text: n.time; color: #6a6a6a; font-family: Theme.body; font-size: 12px;
                 }
                 nt := TouchArea {
-                    // sideways: dismiss; a tap opens
-                    moved => { parent.dx = self.mouse-x - self.pressed-x; }
+                    // sideways: dismiss; up and down: the surface's own gesture;
+                    // a tap opens
+                    property <bool> side: false;
+                    moved => {
+                        let ddx = self.mouse-x - self.pressed-x;
+                        let ddy = self.mouse-y - self.pressed-y;
+                        if (!self.side && !root.dragging && abs(ddx) > 10px && abs(ddx) > abs(ddy)) { self.side = true; }
+                        if (self.side) { parent.dx = ddx; } else { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                    }
                     pointer-event(ev) => {
-                        if (ev.kind == PointerEventKind.up) {
-                            if (abs(parent.dx) > 110px) { Shell.dismiss-notification(n.id); }
+                        if (ev.kind == PointerEventKind.down) { self.side = false; root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                            if (self.side && abs(parent.dx) > 110px) { Shell.dismiss-notification(n.id); }
                             parent.dx = 0px;
+                            if (!self.side) { root.g-up(); }
                         }
                     }
                     clicked => {
-                        if (abs(parent.dx) < 8px) { Shell.open-notification(n.id); root.mode = 0; root.p = 0; }
+                        if (!self.side && !root.decided) { Shell.open-notification(n.id); root.mode = 0; root.p = 0; }
                     }
                 }
             }
@@ -763,10 +799,13 @@ export component MorphHome inherits Rectangle {
     }
 
     // ---- life, without a constant animation --------------------------------
+    // blinks come irregularly, now and then twice
+    property <int> blinks: 0;
+    property <[duration]> blink-gaps: [3.4s, 5.6s, 2.8s, 6.4s, 4.2s, 0.35s, 4.8s, 7.2s, 3.1s, 5.0s, 0.3s, 6.0s];
     blink := Timer {
-        interval: 3.8s;
+        interval: root.blink-gaps[mod(root.blinks, 12)];
         running: root.mode == 0 && !root.still && !root.clock && root.reaction < 0 && !root.night && !(Sys.has-battery && Sys.battery <= 15);
-        triggered => { root.lid = 0.06; reopen.running = true; }
+        triggered => { root.blinks += 1; root.lid = 0.06; reopen.running = true; }
     }
     reopen := Timer {
         interval: 100ms; running: false;
