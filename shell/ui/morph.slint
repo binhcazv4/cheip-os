@@ -35,6 +35,10 @@ export global MorphG {
     in property <int> ping: 0;
     in property <int> ping-emo: 0;
     in property <bool> hot: false;
+    // DeskBot runs a command on the computer that needs the sudo password:
+    // the eyes become a password field over the keyboard
+    in property <bool> pass-open: false;
+    in property <string> pass-prompt: "";
 }
 
 struct R { x: length, y: length, w: length, h: length, r: length }
@@ -133,6 +137,11 @@ export component MorphHome inherits Rectangle {
     property <int> ping: MorphG.ping;
     changed ping => { root.react(MorphG.ping-emo, 1.6s); }
     // the screen goes off: home, and the eyes rest
+    property <bool> pass: MorphG.pass-open;
+    changed pass => {
+        if (root.pass) { root.open(5); pw.text = ""; pw.focus(); }
+        else { pw.clear-focus(); root.go-home(); }
+    }
     changed awake => { if (!root.awake) { root.mode = 0; root.p = 0; root.dragging = false; } }
 
     public function open(m: int) {
@@ -203,6 +212,10 @@ export component MorphHome inherits Rectangle {
             let c = min(i, 2);
             return { x: (root.width - w) / 2 + (c - 1) * (w + 18px), y: root.top + 70px, w: w, h: h, r: 28px };
         }
+        if (m == 5) {
+            // every piece flows into one field
+            return { x: root.pad, y: root.top + 150px, w: root.width - 2 * root.pad, h: 64px, r: 32px };
+        }
         let k = min(i, 4);
         return { x: root.pad, y: root.top + 70px + k * 92px, w: root.width - 2 * root.pad, h: 80px, r: 40px };
     }
@@ -248,7 +261,7 @@ export component MorphHome inherits Rectangle {
             }
         }
         moved => {
-            if (root.holding) { return; }
+            if (root.holding || root.mode == 5) { return; }
             let dx = self.mouse-x - root.sx;
             let dy = self.mouse-y - root.sy;
             if (!root.decided && (abs(dx) > 10px || abs(dy) > 10px)) {
@@ -283,7 +296,7 @@ export component MorphHome inherits Rectangle {
             root.p = clamp(along / 280px, 0, 1);
         }
         clicked => {
-            if (root.decided || root.holding) { return; }
+            if (root.decided || root.holding || root.mode == 5) { return; }
             if (root.mode != 0) { root.go-home(); return; }
             root.affection = min(1, root.affection + 0.05);
             if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
@@ -646,6 +659,50 @@ export component MorphHome inherits Rectangle {
             border-color: #ffffff; border-width: 1.5px;
             Text { text: @tr("Clear all"); color: #ffffff; font-family: Theme.body; font-size: 14px; }
             TouchArea { clicked => { Shell.clear-notifications(); root.react(31, 900ms); root.go-home(); } }
+        }
+    }
+
+    // ---- 5: the sudo password for the computer ---------------------------
+    Rectangle {
+        visible: root.mode == 5 && root.real > 0;
+        opacity: root.real;
+        Text {
+            x: root.pad; y: root.top + 40px; width: root.width - 2 * root.pad; wrap: word-wrap;
+            text: MorphG.pass-prompt != "" ? MorphG.pass-prompt : @tr("The computer asks for the sudo password");
+            color: #ffffff; font-family: Theme.display; font-size: 20px; font-weight: 600;
+        }
+        Text {
+            x: root.pad; y: root.top + 110px; width: root.width - 2 * root.pad;
+            text: @tr("It goes to the computer only, never to the voice server");
+            color: #7a7a7a; font-family: Theme.body; font-size: 13px;
+        }
+        Rectangle {
+            x: root.pad; y: root.top + 150px; width: root.width - 2 * root.pad; height: 64px; border-radius: 32px;
+            background: #ffffff;
+            pw := TextInput {
+                x: 26px; width: parent.width - 52px; height: parent.height;
+                vertical-alignment: center;
+                input-type: password;
+                color: #000000; font-size: 22px; font-family: Theme.body;
+                accepted => {
+                    if (self.text != "") { MorphG.bot-touch("@IN pass " + self.text); }
+                    self.text = "";
+                }
+            }
+        }
+        for b[j] in [@tr("Cancel"), @tr("Send")]: Rectangle {
+            x: j == 0 ? root.pad : root.width / 2 + 6px; y: root.top + 232px;
+            width: root.width / 2 - root.pad - 6px; height: 52px; border-radius: 26px;
+            background: j == 1 ? #ffffff : #000000;
+            border-color: #ffffff; border-width: j == 1 ? 0px : 1.5px;
+            Text { text: b; color: j == 1 ? #000000 : #ffffff; font-family: Theme.body; font-size: 16px; }
+            TouchArea {
+                clicked => {
+                    if (j == 1 && pw.text != "") { MorphG.bot-touch("@IN pass " + pw.text); }
+                    if (j == 0) { MorphG.bot-touch("@IN pass-cancel"); }
+                    pw.text = "";
+                }
+            }
         }
     }
 

@@ -78,7 +78,15 @@ fn apply(ui: &AppWindow, line: &str) {
             m.set_ping_emo(k);
             m.set_ping(m.get_ping() + 1);
         }
-        "@BYE" => m.set_bot_active(false),
+        "@BYE" => {
+            m.set_pass_open(false);
+            m.set_bot_active(false);
+        }
+        "@PASSEND" => m.set_pass_open(false),
+        _ if s.starts_with("@PASS") => {
+            m.set_pass_prompt(s[5..].trim().into());
+            m.set_pass_open(true);
+        }
         // DeskBot's other lines: connecting, an activation code
         _ if !s.starts_with('@') && !s.is_empty() => m.set_bot_state(4),
         _ => {}
@@ -120,6 +128,7 @@ fn serve(ui: slint::Weak<AppWindow>) {
                 if let Some(ui) = u.upgrade() {
                     let m = ui.global::<MorphG>();
                     m.set_bot_active(false);
+                    m.set_pass_open(false);
                     m.set_level(0.0);
                 }
             });
