@@ -437,7 +437,8 @@ export component MorphHome inherits Rectangle {
     property <length> slide: (1 - root.real) * 24px;
 
     // ---- 1: apps ----------------------------------------------------------
-    if root.mode == 1 && root.real > 0: Flickable {
+    Flickable {
+        visible: root.mode == 1 && root.real > 0;
         y: root.top + 40px + root.slide; height: root.height - root.inset - root.top - 40px; width: root.width;
         opacity: root.real;
         content-height: ceil(Shell.apps.length / 4) * 100px + 140px;
@@ -460,7 +461,8 @@ export component MorphHome inherits Rectangle {
     }
 
     // ---- 2: controls ------------------------------------------------------
-    if root.mode == 2 && root.real > 0: Rectangle {
+    Rectangle {
+        visible: root.mode == 2 && root.real > 0;
         y: root.slide; height: root.height - root.inset;
         opacity: root.real;
         property <length> fw: root.width - 2 * root.pad;
@@ -473,7 +475,8 @@ export component MorphHome inherits Rectangle {
             color: #8a8a8a; font-family: Theme.body; font-size: 13px;
         }
         for k in 2: Rectangle {
-            property <float> v: k == 0 ? Sys.brightness : Sys.volume;
+            // the volume is PipeWire's own (the same as the hardware keys)
+            property <float> v: k == 0 ? Sys.brightness : Sys.output-available ? Sys.output-volume : Sys.volume;
             x: root.pad; y: root.top + 70px + k * 76px; width: parent.fw; height: 60px; border-radius: 30px;
             background: #1a1a1a;
             Rectangle {
@@ -487,6 +490,7 @@ export component MorphHome inherits Rectangle {
             TouchArea {
                 function set(v: float) {
                     if (k == 0) { Sys.brightness = v; Sys.brightness-changed(v); }
+                    else if (Sys.output-available) { Sys.output-volume = v; Shell.output-set(v); }
                     else { Sys.volume = v; Sys.volume-changed(v); }
                 }
                 pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); } }
@@ -535,7 +539,8 @@ export component MorphHome inherits Rectangle {
     }
 
     // ---- 3: recent apps ---------------------------------------------------
-    if root.mode == 3 && root.real > 0: Rectangle {
+    Rectangle {
+        visible: root.mode == 3 && root.real > 0;
         opacity: root.real;
         if Shell.recents.length == 0: Text {
             y: root.top + 70px; height: root.rh; width: root.width;
@@ -591,7 +596,8 @@ export component MorphHome inherits Rectangle {
     }
 
     // ---- 4: notifications -------------------------------------------------
-    if root.mode == 4 && root.real > 0: Rectangle {
+    Rectangle {
+        visible: root.mode == 4 && root.real > 0;
         opacity: root.real;
         if Sys.notifications.length == 0: Text {
             y: root.top + 70px; height: 80px; width: root.width;

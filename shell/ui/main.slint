@@ -194,7 +194,7 @@ export component AppWindow inherits Window {
         visible: root.awake && Shell.screen == ScreenId.home && !(Shell.app-open && !root.dragging && host.t > 0.999);
     }
     if root.morph-on: MorphHome {
-        width: root.width; height: root.height; inset: root.bottom-h;
+        width: root.width; height: root.height; inset: 0px;
         visible: root.awake && Shell.screen == ScreenId.home && !(Shell.app-open && !root.dragging && host.t > 0.999);
         open-switcher => { rotwrap.into-switcher(); }
     }
@@ -427,7 +427,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if Sys.arch-session && root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !(DetoxG.active && !Shell.app-open): TouchArea {
+    if Sys.arch-session && root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !(DetoxG.active && !Shell.app-open) && !(root.morph-on && !Shell.app-open): TouchArea {
         x: root.width - 46px; y: 0; width: 46px; height: 28px;
         accessible-role: button;
         accessible-label: "Output volume";
@@ -533,7 +533,8 @@ export component AppWindow inherits Window {
 
     // Gesture navigation (chosen in Settings): short swipe up = home, long = recents.
     // Lite: the app does not follow the finger, the gesture is judged on release
-    if root.unlocked && !root.kb-open && !Sys.nav-buttons: gbar := Rectangle {
+    // MORPH home: no bar, the eyes take every swipe (it comes back in apps)
+    if root.unlocked && !root.kb-open && !Sys.nav-buttons && !(root.morph-on && !Shell.app-open): gbar := Rectangle {
         // a turned phone is only 360 px tall: a slightly taller strip than
         // upright and a shorter swipe for the recent apps (170 px was half
         // the screen). Not more: at 84 px it took every scroll that began in
@@ -610,7 +611,7 @@ export component AppWindow inherits Window {
 
     // Three-button navigation: back, home, recents
     // landscape phone: recents on top, home, back at the bottom
-    if root.unlocked && !root.kb-open && Sys.nav-buttons && root.side-w > 0px && !(DetoxG.active && !Shell.app-open): Rectangle {
+    if root.unlocked && !root.kb-open && Sys.nav-buttons && root.side-w > 0px && !(DetoxG.active && !Shell.app-open) && !(root.morph-on && !Shell.app-open): Rectangle {
         x: root.width - root.side-w; width: root.side-w; y: 0; height: root.height;
         background: Shell.app-open || AppOpts.open ? Theme.surface : transparent;
         VerticalLayout {
@@ -644,7 +645,7 @@ export component AppWindow inherits Window {
             }
         }
     }
-    if root.unlocked && !root.kb-open && Sys.nav-buttons && root.side-w == 0px && !(DetoxG.active && !Shell.app-open): Rectangle {
+    if root.unlocked && !root.kb-open && Sys.nav-buttons && root.side-w == 0px && !(DetoxG.active && !Shell.app-open) && !(root.morph-on && !Shell.app-open): Rectangle {
         y: root.height - root.nav-h; height: root.nav-h;
         background: Shell.app-open || AppOpts.open ? Theme.surface : transparent;
         // a wide screen keeps the keys together in the middle, not spread out
