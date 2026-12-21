@@ -9,6 +9,8 @@ import { FilesApp } from "files.slint";
 import { StoreApp, ArchStoreApp } from "store.slint";
 import { AppOptsPage } from "appopts.slint";
 import { DetoxApp, DetoxHome } from "detox.slint";
+import { MorphG, MorphHome } from "morph.slint";
+export { MorphG }
 import { WebBar, WebTop, WebAddress, WebTabs, WebMenu, WebHomeSheet, WebSelBar } from "webchrome.slint";
 import { TwentyApp, TowerApp } from "games.slint";
 import { WeatherApp } from "weather.slint";
@@ -128,6 +130,8 @@ export component AppWindow inherits Window {
     default-font-family: "Google Sans Flex";
 
     property <bool> unlocked: Shell.screen != ScreenId.lock;
+    // MORPH OS: the two eyes are the home (Detox still wins while it is on)
+    property <bool> morph-on: MorphG.active && !DetoxG.active;
     // Screen off: nothing under the black layer is drawn or animated, so the
     // clock and battery updates cost almost nothing (0.6.0 kept redrawing
     // the whole interface behind it: battery drain while locked)
@@ -178,7 +182,7 @@ export component AppWindow inherits Window {
         // covers it, and a translucent home is a full-screen layer to blend.
         // Lite hides it at once; on the GPU only once the window has fully grown
         // and is not being dragged or easing back from a drag
-        visible: root.awake && !(Shell.app-open && !root.dragging && (Theme.lite || (host.t > 0.999 && host.dp < 0.001))) && !(DetoxG.active && !Shell.app-open);
+        visible: root.awake && !(Shell.app-open && !root.dragging && (Theme.lite || (host.t > 0.999 && host.dp < 0.001))) && !(DetoxG.active && !Shell.app-open) && !(root.morph-on && !Shell.app-open);
         // No scaling of the home while an app opens or closes: a scale that
         // changes every frame makes Skia rasterize every label and icon again
         // at a new size, on the CPU (open and close at about 5 fps, 0.4.93).
@@ -188,6 +192,11 @@ export component AppWindow inherits Window {
     if DetoxG.active: DetoxHome {
         width: root.width; height: root.height;
         visible: root.awake && Shell.screen == ScreenId.home && !(Shell.app-open && !root.dragging && host.t > 0.999);
+    }
+    if root.morph-on: MorphHome {
+        width: root.width; height: root.height; inset: root.bottom-h;
+        visible: root.awake && Shell.screen == ScreenId.home && !(Shell.app-open && !root.dragging && host.t > 0.999);
+        open-switcher => { rotwrap.into-switcher(); }
     }
     // Home dimmed under an app: one translucent rectangle over it. An opacity
     // on the home itself made the GPU draw the whole home into a layer and
@@ -381,7 +390,7 @@ export component AppWindow inherits Window {
     // redraws when an app opens or closes, only its colour follows what is
     // under it (the wallpaper or the app)
     // (not over Detox: its home draws its own, and none at night)
-    if root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !root.web-full && !(DetoxG.active && !Shell.app-open): StatusBar {
+    if root.awake && Shell.screen == ScreenId.home && !Shell.controls-open && !root.web-full && !(DetoxG.active && !Shell.app-open) && !(root.morph-on && !Shell.app-open): StatusBar {
         system: true; y: 0; width: root.width; output-space: Sys.arch-session;
         fg: Shell.app-open ? Theme.on-surface : Style.wp-ink;
         animate fg { duration: 220ms; easing: Theme.ease; }
@@ -389,19 +398,30 @@ export component AppWindow inherits Window {
 
     // Bordo alto: i Controlli scendono seguendo il dito
     // (no pull-down in Detox: notifications and tiles wait until it ends)
-    if root.unlocked && !Shell.controls-open && !DetoxG.active: TouchArea {
+    if root.unlocked && !Shell.controls-open && !DetoxG.active && !(root.morph-on && !Shell.app-open): TouchArea {
         y: 0; height: 28px; width: root.width - (Sys.arch-session ? 46px : 0px);
+        // MORPH: the controls are a surface of the eyes, the app steps back
+        function open-controls() {
+            if (root.morph-on) {
+                Shell.controls-drag = 0px;
+                Shell.close-app();
+                Shell.screen = ScreenId.home;
+                MorphG.want = 2;
+                return;
+            }
+            Shell.controls-open = true;
+        }
         moved => {
             // Lite: no finger-following (each frame is a full redraw on one core), open at once
-            if (Theme.lite) {
-                if (self.mouse-y - self.pressed-y > 50px) { Shell.controls-open = true; }
+            if (Theme.lite || root.morph-on) {
+                if (self.mouse-y - self.pressed-y > 50px) { self.open-controls(); }
             } else {
                 Shell.controls-drag = max(0px, self.mouse-y - self.pressed-y);
             }
         }
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
-                if (Shell.controls-drag > 110px) { Shell.controls-open = true; }
+                if (Shell.controls-drag > 110px) { self.open-controls(); }
                 Shell.controls-drag = 0px;
             }
         }
@@ -418,6 +438,19 @@ export component AppWindow inherits Window {
 
     // The open app shrinks into the first switcher card (the most recent app)
     public function into-switcher() {
+        // MORPH: the recent apps are a surface of the eyes
+        if (root.morph-on) {
+            if (Shell.app-open) {
+                Shell.from-x = root.width * 0.19;
+                Shell.from-y = 120px;
+                Shell.from-size = root.width * 0.62;
+                Shell.from-h = root.height * 0.5;
+                Shell.close-app();
+            }
+            Shell.screen = ScreenId.home;
+            MorphG.want = 3;
+            return;
+        }
         if (Shell.app-open) {
             Shell.from-x = switcher.card-x;
             Shell.from-y = switcher.card-y + 32px;
@@ -431,6 +464,7 @@ export component AppWindow inherits Window {
     // Back: one step back inside the app first (a page, a folder, a viewer,
     // the previous web page); the app closes only from its first screen
     public function go-back() {
+        if (root.morph-on && MorphG.surface != 0 && !Shell.app-open) { MorphG.home-req += 1; return; }
         if (Shell.folder-open && !Shell.app-open) { Shell.folder-open = false; return; }
         if (Shell.controls-open) { Shell.controls-open = false; return; }
         if (AppOpts.open) { AppOpts.open = false; return; }
@@ -564,6 +598,7 @@ export component AppWindow inherits Window {
                         Shell.searching = false;
                         Shell.edit-mode = false;
                         Shell.screen = ScreenId.home;
+                        MorphG.home-req += 1;
                     }
                     Shell.close-drag = 0px;
                     parent.d = 0px;

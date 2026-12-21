@@ -76,6 +76,7 @@ pub mod ctl_clock;
 #[cfg(feature = "native")]
 pub mod ctl_sleep;
 pub mod ctl_detox;
+pub mod ctl_morph;
 pub mod ctl_share;
 pub mod linux_apps;
 pub mod games;

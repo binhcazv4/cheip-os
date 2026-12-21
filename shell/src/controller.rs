@@ -4225,6 +4225,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
     crate::ctl_style::wire(ui, &st);
     crate::ctl_clock::wire(ui, &st);
     crate::ctl_detox::wire(ui, &st);
+    crate::ctl_morph::wire(ui, &st);
     crate::ctl_share::wire(ui, &st);
     crate::ctl_games::wire(ui, &st);
     crate::ctl_appopts::wire(ui, &st);

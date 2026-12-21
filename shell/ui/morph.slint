@@ -1,0 +1,694 @@
+// MORPH OS: two eyes are the home screen. Eight white pieces sit on each
+// other as the two eyes and morph into every surface: the apps (swipe up),
+// the controls (down), the recent apps (left), the notifications (right).
+// When DeskBot runs, these eyes are its face.
+// AMOLED: pure black, white shapes, colour only where it means something.
+// Smooth and cheap: one animated progress per surface drives every piece;
+// nothing runs while idle except a blink every few seconds, and nothing at
+// all with the screen off or in eco mode.
+import { Theme } from "theme.slint";
+import { Sys, Shell, Audio, Phone, AppEntry, RecentItem, NotifItem } from "data.slint";
+import { Icon, Icons, AppIcon } from "components.slint";
+
+export global MorphG {
+    // the eyes are the home (saved; off = the classic home)
+    in-out property <bool> active: false;
+    // eco: no animation at all, instant changes (also with Battery Saver)
+    in-out property <bool> eco: false;
+    callback set-active(bool);
+    callback set-eco(bool);
+    // the surface to show: set by the shell (recents from the gesture bar)
+    in-out property <int> want: -1;
+    // ask the eyes to go home (Back, the gesture bar)
+    in-out property <int> home-req: 0;
+    in-out property <int> surface: 0;
+    // DeskBot: the app runs and these eyes are its face
+    in property <bool> bot-active: false;
+    // 0 ready, 1 listening, 2 thinking, 3 speaking, 4 connecting, 5 error
+    in property <int> bot-state: 0;
+    in property <float> level: 0;
+    in property <int> emo: 0;
+    callback bot-touch(string);
+    callback open-deskbot();
+    // a short reaction from the system (index in the expression table);
+    // each change of ping plays it once
+    in property <int> ping: 0;
+    in property <int> ping-emo: 0;
+    in property <bool> hot: false;
+}
+
+struct R { x: length, y: length, w: length, h: length, r: length }
+
+export component MorphHome inherits Rectangle {
+    background: #000000;
+    in property <length> inset: 0px;
+    callback open-switcher();
+
+    property <bool> awake: !Shell.screen-off && root.visible;
+    property <bool> still: MorphG.eco || Sys.eco-on || !root.awake;
+
+    // ---- expression table ---------------------------------------------
+    // per eye: opening, size, vertical shift (x eye height), tilt (deg),
+    // shape: 0 eye, 1 ^, 2 u, 3 heart, 4 X, 5 star, 6 >, 7 <, 8 spiral,
+    // 9 line, 10 happy arc; where both look; one extra: 1 tear, 2 Zz,
+    // 3 blush, 4 sweat, 5 ?, 6 !, 7 sparkle
+    //                  0    1    2    3    4    5    6    7    8    9    10   11   12   13   14   15   16   17   18   19   20   21   22   23   24   25   26   27   28   29   30   31   32   33   34   35   36   37   38   39   40   41   42   43   44
+    property <[float]> oL: [1,   1,   1,   1,   1,   1,   1,   1.15,1.2, 1,   0.75,0.75,0.6, 0.45,0.55,0.9, 1,   0.38,1,   1,   0.62,0.3, 1,   1,   1,   1,   1.1, 0.4, 0.45,1,   1,   1,   0.55,0.6, 0.5, 1,   1,   0.9, 0.45,1.1, 0.7, 0.5, 0.5, 1.15,0.85];
+    property <[float]> oR: [1,   1,   1,   1,   1,   1,   1,   0.6, 1.2, 1,   0.75,0.75,0.6, 0.45,0.55,0.9, 0.55,0.38,1,   1,   0.62,0.3, 1,   1,   1,   1,   1.1, 0.4, 0.8, 0.5, 1,   1,   0.55,0.6, 0.5, 1,   1,   0.9, 0.45,1.1, 0.7, 0.5, 0.5, 1.15,0.85];
+    property <[float]> sL: [1,   1,   1,   1,   1,   0.9, 1,   1.2, 1.1, 0.55,1,   1,   1,   1.05,1,   1,   1.1, 1.15,1,   1,   1,   1,   1,   1,   1,   1.05,0.7, 1,   1,   1,   1,   1,   1.1, 0.85,1,   1,   1,   0.8, 1,   1,   0.8, 1.2, 0.6, 1.08,1];
+    property <[float]> sR: [1,   1,   1,   1,   1,   1.05,1,   0.6, 1.1, 0.55,1,   1,   1,   1.05,1,   1,   0.8, 1.15,1,   1,   1,   1,   1,   1,   1,   1.05,0.7, 1,   1,   1,   1,   1,   1.1, 0.85,1,   1,   1,   0.8, 1,   1,   0.8, 1.2, 0.6, 1.08,1];
+    property <[float]> yL: [0,   0,   0,   0,   0,   0,   0,   0,   -0.05,0,  0.12,0.12,-0.05,0,  0.05,0,   0,   0,   0,   0,   0,   0.25,0.3, 0,   0,   0,   0.05,0.2, 0,   -0.1,0,   0,   0,   0.08,0,   0,   0,   0,   -0.08,0,  0.1, 0,   0,   0,   0.05];
+    property <[float]> yR: [0,   0,   0,   0,   0,   0,   0,   0,   -0.05,0,  0.12,0.12,-0.05,0,  0.05,0,   0.05,0,   0,   0,   0,   0.25,0.3, 0,   0,   0,   0.05,0.2, 0,   0.05,0,   0,   0,   0.08,0,   0,   0,   0,   -0.08,0,  0.1, 0,   0,   0,   0.05];
+    property <[float]> tL: [0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   -14, -14, 16,  22,  0,   0,   0,   0,   0,   0,   8,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   10,  0,   12,  0,   0,   0,   0,   0,   -6,  0,   0,   0,   0];
+    property <[float]> tR: [0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   14,  14,  -16, -22, 0,   0,   -10, 0,   0,   0,   -8,  0,   0,   0,   0,   0,   0,   0,   0,   -8,  0,   0,   -10, 0,   -4,  0,   0,   0,   0,   0,   6,   0,   0,   0,   0];
+    property <[int]> shL:  [0,   10,  1,   6,   3,   10,  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   2,   6,   0,   0,   9,   8,   4,   5,   0,   0,   0,   0,   10,  2,   0,   0,   0,   10,  10,  0,   0,   0,   0,   0,   0,   0,   0];
+    property <[int]> shR:  [0,   10,  1,   7,   3,   3,   10,  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   2,   7,   0,   0,   9,   8,   4,   5,   0,   0,   0,   0,   10,  2,   0,   0,   0,   10,  0,   0,   0,   0,   0,   0,   0,   0,   0];
+    property <[float]> lkx: [0,  0,   0,   0,   0,   0,   0,   6,   0,   0,   0,   0,   0,   0,   -10, 16,  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   18,  0,   0,   0,   0,   10,  -14, 0,   10,  -6,  0,   0,   0,   0,   0,   0,   0];
+    property <[float]> lky: [0,  -4,  -6,  0,   0,   0,   0,   0,   -6,  0,   8,   8,   0,   0,   10,  -16, 0,   0,   0,   0,   -4,  0,   0,   0,   0,   0,   6,   8,   0,   0,   -12, 6,   0,   12,  0,   0,   0,   0,   -2,  -14, 14,  0,   0,   0,   0];
+    property <[int]> ext:  [0,   0,   0,   0,   0,   3,   0,   0,   6,   4,   0,   1,   0,   0,   3,   5,   5,   0,   0,   0,   0,   2,   2,   0,   0,   7,   4,   0,   0,   0,   0,   4,   0,   3,   0,   3,   0,   4,   0,   7,   0,   0,   0,   0,   0];
+
+    // ---- what the eyes feel ---------------------------------------------
+    property <int> reaction: -1;
+    property <int> idle-emo: -1;
+    property <float> affection: 0.5;   // grows with use, fades when left alone
+    property <bool> night: Sys.hours.to-float() >= 23 || Sys.hours.to-float() < 6;
+    property <bool> call: Phone.incoming;
+    property <bool> music: Audio.playing;
+    property <int> e: root.reaction >= 0 ? root.reaction
+        : root.call ? 8
+        : MorphG.bot-active && MorphG.bot-state == 1 ? 43
+        : MorphG.bot-active && MorphG.bot-state == 2 ? 15
+        : MorphG.bot-active && MorphG.bot-state == 4 ? 42
+        : MorphG.bot-active && MorphG.bot-state == 5 ? 24
+        : MorphG.bot-active ? MorphG.emo
+        : Sys.charging ? 44
+        : Sys.has-battery && Sys.battery <= 15 ? 21
+        : MorphG.hot ? 37
+        : root.music ? 1
+        : root.idle-emo >= 0 ? root.idle-emo
+        : root.night ? 21
+        : 0;
+
+    property <float> talk: MorphG.bot-active && (MorphG.bot-state == 3 || MorphG.bot-state == 1) ? 0.8 + 0.35 * MorphG.level : 1;
+    property <float> lid: 1;
+    property <float> beat: 0;          // music bounce / call pulse, 0..1
+    property <length> look-x: 0px;
+    property <length> look-y: 0px;
+
+    // every eye parameter eases on its own: a change of expression is a morph
+    property <float> aoL: root.oL[root.e] * root.talk;
+    property <float> aoR: root.oR[root.e] * root.talk;
+    property <float> asL: root.sL[root.e] * (root.call ? 1 + 0.1 * root.beat : 1);
+    property <float> asR: root.sR[root.e] * (root.call ? 1 + 0.1 * root.beat : 1);
+    property <float> ayL: root.yL[root.e];
+    property <float> ayR: root.yR[root.e];
+    property <float> atL: root.tL[root.e];
+    property <float> atR: root.tR[root.e];
+    property <length> alx: root.lkx[root.e] * 1px + root.look-x;
+    property <length> aly: root.lky[root.e] * 1px + root.look-y - (root.music ? root.beat * 12px : 0px);
+    animate aoL, aoR { duration: root.still ? 0ms : MorphG.bot-state == 3 ? 70ms : 220ms; easing: ease-in-out; }
+    animate asL, asR, ayL, ayR, atL, atR { duration: root.still ? 0ms : 300ms; easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+    animate alx, aly { duration: root.still ? 0ms : 260ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate lid { duration: root.still ? 0ms : 80ms; }
+    animate beat { duration: root.still ? 0ms : 220ms; easing: ease-out; }
+
+    // ---- surfaces -------------------------------------------------------
+    // 0 home, 1 apps, 2 controls, 3 recents, 4 notifications
+    property <int> mode: 0;
+    property <float> p: 0;
+    property <bool> dragging: false;
+    // while dragging the shapes sit right under the finger (no lag); let go,
+    // they spring to the end with a small overshoot
+    animate p { duration: root.dragging || root.still ? 0ms : 460ms; easing: cubic-bezier(0.2, 1.15, 0.3, 1); }
+    changed p => {
+        if (root.p <= 0.001 && !root.dragging) { root.mode = 0; MorphG.surface = 0; }
+    }
+    changed mode => { MorphG.surface = root.mode; }
+    changed home-req => { root.go-home(); }
+    property <int> home-req: MorphG.home-req;
+    property <int> want: MorphG.want;
+    changed want => {
+        if (root.want >= 1) { root.open(root.want); MorphG.want = -1; }
+    }
+    property <int> ping: MorphG.ping;
+    changed ping => { root.react(MorphG.ping-emo, 1.6s); }
+    // the screen goes off: home, and the eyes rest
+    changed awake => { if (!root.awake) { root.mode = 0; root.p = 0; root.dragging = false; } }
+
+    public function open(m: int) {
+        root.dragging = false;
+        root.mode = m;
+        root.p = 1;
+    }
+    function go-home() {
+        root.dragging = false;
+        root.p = 0;
+        root.look-x = 0px;
+        root.look-y = 0px;
+    }
+    function release() {
+        root.dragging = false;
+        root.look-x = 0px;
+        root.look-y = 0px;
+        root.p = root.p > 0.3 ? 1 : 0;
+    }
+    property <duration> react-for: 900ms;
+    function react(k: int, d: duration) {
+        root.reaction = k;
+        root.react-for = d;
+        react-timer.running = false;
+        react-timer.running = true;
+        root.affection = min(1, root.affection + 0.04);
+    }
+
+    // ---- geometry ---------------------------------------------------------
+    property <length> ew: min(96px, root.width * 0.2);
+    property <length> eh: root.ew * 1.43;
+    property <length> gap: root.ew * 0.36;
+    property <length> cy: (root.height - root.inset) * 0.44 - root.eh / 2;
+    property <length> pad: 20px;
+    property <length> top: 64px;
+    // a recent app's card
+    property <length> rw: root.width * 0.62;
+    property <length> rh: (root.height - root.inset) * 0.58;
+
+    pure function eye-x(left: bool) -> length {
+        return (left ? root.width / 2 - root.gap - root.ew : root.width / 2 + root.gap) + root.alx;
+    }
+    pure function eye(i: int) -> R {
+        let left = i < 4;
+        let s = left ? root.asL : root.asR;
+        let w = root.ew * s;
+        let h = max(6px, root.eh * s * (left ? root.aoL : root.aoR) * root.lid);
+        let cx = root.eye-x(left) + root.ew / 2;
+        let ccy = root.cy + root.eh / 2 + root.eh * (left ? root.ayL : root.ayR) + root.aly;
+        { x: cx - w / 2, y: ccy - h / 2, w: w, h: h, r: min(w, h) * (root.e == 44 ? 0.5 : 0.32) }
+    }
+    // where a piece goes: the first places of the surface it becomes
+    pure function target(i: int, m: int) -> R {
+        let cw = (root.width - 2 * root.pad) / 4;
+        if (m == 1) {
+            return { x: root.pad + mod(i, 4) * cw + (cw - 60px) / 2, y: root.top + 64px + floor(i / 4) * 100px, w: 60px, h: 60px, r: 20px };
+        }
+        if (m == 2) {
+            let fw = root.width - 2 * root.pad;
+            if (i < 2) { return { x: root.pad, y: root.top + 70px + i * 76px, w: fw, h: 60px, r: 30px }; }
+            let k = i - 2;
+            let tw = (fw - 24px) / 3;
+            return { x: root.pad + mod(k, 3) * (tw + 12px), y: root.top + 236px + floor(k / 3) * 84px, w: tw, h: 72px, r: 36px };
+        }
+        if (m == 3) {
+            let w = root.width * 0.62;
+            let h = (root.height - root.inset) * 0.58;
+            let c = min(i, 2);
+            return { x: (root.width - w) / 2 + (c - 1) * (w + 18px), y: root.top + 70px, w: w, h: h, r: 28px };
+        }
+        let k = min(i, 4);
+        return { x: root.pad, y: root.top + 70px + k * 92px, w: root.width - 2 * root.pad, h: 80px, r: 40px };
+    }
+    pure function step(i: int) -> float {
+        let t = clamp(root.p * 1.3 - i * 0.04, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+    pure function mixl(a: length, b: length, t: float) -> length { return a + (b - a) * t; }
+    // the real surface takes over from the shapes at the end of the morph
+    property <float> real: root.mode == 0 ? 0 : clamp((root.p - 0.72) / 0.28, 0, 1);
+
+    // ---- gestures on the eyes ------------------------------------------
+    property <length> sx;
+    property <length> sy;
+    property <bool> decided: false;
+    property <bool> holding: false;
+    property <bool> on-eyes: false;
+    touch := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.sx = self.mouse-x;
+                root.sy = self.mouse-y;
+                root.decided = false;
+                root.on-eyes = self.mouse-y > root.cy - 60px && self.mouse-y < root.cy + root.eh + 60px;
+                if (root.mode == 0 && !root.still) {
+                    // the eyes turn to the finger
+                    root.look-x = clamp((self.mouse-x - root.width / 2) / 9, -20px, 20px);
+                    root.look-y = clamp((self.mouse-y - root.cy - root.eh / 2) / 14, -16px, 16px);
+                }
+                if (MorphG.bot-active && root.mode == 0 && root.on-eyes) { hold.running = true; }
+            }
+            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                hold.running = false;
+                if (root.holding) {
+                    root.holding = false;
+                    MorphG.bot-touch("@IN up");
+                } else if (root.decided && root.dragging) {
+                    root.release();
+                } else if (root.mode == 0) {
+                    root.look-x = 0px;
+                    root.look-y = 0px;
+                }
+            }
+        }
+        moved => {
+            if (root.holding) { return; }
+            let dx = self.mouse-x - root.sx;
+            let dy = self.mouse-y - root.sy;
+            if (!root.decided && (abs(dx) > 10px || abs(dy) > 10px)) {
+                root.decided = true;
+                hold.running = false;
+                let vertical = abs(dy) > abs(dx);
+                if (root.call) {
+                    // a call: up answers, down declines
+                    if (vertical) {
+                        if (dy < 0) { Phone.answer(); root.react(1, 900ms); } else { Phone.hangup(); root.react(10, 1.2s); }
+                    }
+                    return;
+                }
+                if (root.music && root.on-eyes && !vertical) {
+                    // music: a sideways flick on the eyes changes the song
+                    if (dx < 0) { Audio.next(); } else { Audio.prev(); }
+                    root.react(36, 700ms);
+                    return;
+                }
+                root.dragging = true;
+                if (root.mode == 0) {
+                    root.mode = vertical ? (dy < 0 ? 1 : 2) : (dx < 0 ? 3 : 4);
+                }
+            }
+            if (!root.dragging) { return; }
+            if (!root.still) {
+                root.look-x = clamp(dx / 6, -24px, 24px);
+                root.look-y = clamp(dy / 10, -18px, 18px);
+            }
+            let along = root.mode == 1 ? -dy : root.mode == 2 ? dy : root.mode == 3 ? -dx : dx;
+            root.p = clamp(along / 280px, 0, 1);
+        }
+        clicked => {
+            if (root.decided || root.holding) { return; }
+            if (root.mode != 0) { root.go-home(); return; }
+            root.affection = min(1, root.affection + 0.05);
+            if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
+            // a tap: the eyes become the time for a moment
+            root.clock = true;
+            clock-timer.running = false;
+            clock-timer.running = true;
+        }
+        double-clicked => {
+            if (root.mode == 0 && !MorphG.bot-active) { root.clock = false; root.react(2, 1.2s); }
+        }
+    }
+    hold := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.decided) { root.holding = true; MorphG.bot-touch("@IN down"); }
+        }
+    }
+
+    // ---- the eight pieces ----------------------------------------------
+    property <bool> clock: false;
+    for i in 8: Rectangle {
+        property <R> a: root.eye(i);
+        property <R> b: root.target(i, root.mode == 0 ? 1 : root.mode);
+        property <float> t: root.mode == 0 ? 0 : root.step(i);
+        property <int> shape: i < 4 ? root.shL[root.e] : root.shR[root.e];
+        x: root.mixl(a.x, b.x, t);
+        y: root.mixl(a.y, b.y, t);
+        width: root.mixl(a.w, b.w, t);
+        height: root.mixl(a.h, b.h, t);
+        border-radius: root.mixl(a.r, b.r, t);
+        transform-rotation: (i < 4 ? root.atL : root.atR) * 1deg * (1 - t);
+        // a drawn shape stands in for the eye; the real surface replaces
+        // the pieces at the end of the morph
+        opacity: root.clock && root.mode == 0 ? 0 : (shape != 0 && t < 0.05) ? 0 : 1 - root.real;
+        background: root.mode == 3 && t > 0.5 ? #000000 : #ffffff;
+        border-color: #ffffff;
+        border-width: root.mode == 3 ? 2px : 0px;
+    }
+
+    // drawn eyes: ^, u, heart, X, star, >, <, spiral, line, happy arc
+    for left in [true, false]: Path {
+        property <int> shape: left ? root.shL[root.e] : root.shR[root.e];
+        property <float> s: left ? root.asL : root.asR;
+        x: root.eye-x(left) + root.ew / 2 - root.ew * s / 2;
+        y: root.cy + root.eh * 0.2 + root.eh * (left ? root.ayL : root.ayR) + root.aly;
+        width: root.ew * s;
+        height: root.ew * s;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        visible: shape != 0 && root.mode == 0 && !root.clock;
+        fill: shape == 3 || shape == 5 ? #ffffff : transparent;
+        stroke: shape == 3 || shape == 5 ? transparent : #ffffff;
+        stroke-width: 15px;
+        stroke-line-cap: round;
+        commands: shape == 1 ? "M 12 72 L 50 30 L 88 72"
+            : shape == 2 ? "M 10 40 Q 50 92 90 40"
+            : shape == 3 ? "M 50 90 L 12 52 C -2 36 12 8 33 12 C 42 14 47 20 50 28 C 53 20 58 14 67 12 C 88 8 102 36 88 52 Z"
+            : shape == 4 ? "M 18 18 L 82 82 M 82 18 L 18 82"
+            : shape == 5 ? "M 50 4 L 62 37 L 97 38 L 69 59 L 79 93 L 50 73 L 21 93 L 31 59 L 3 38 L 38 37 Z"
+            : shape == 6 ? "M 18 18 L 80 50 L 18 82"
+            : shape == 7 ? "M 82 18 L 20 50 L 82 82"
+            : shape == 8 ? "M 50 50 L 56 50 A 6 6 0 0 1 44 50 A 12 12 0 0 1 68 50 A 18 18 0 0 1 32 50 A 24 24 0 0 1 80 50"
+            : shape == 9 ? "M 8 50 L 92 50"
+            : shape == 10 ? "M 10 68 Q 50 18 90 68"
+            : "M 0 0";
+    }
+
+    // extras: tear, Zz, blush, sweat, ?, !, sparkle
+    property <int> x-kind: root.mode == 0 && !root.clock ? root.ext[root.e] : 0;
+    if root.x-kind == 1: Rectangle {
+        x: root.eye-x(true) + root.ew * 0.15; y: root.cy + root.eh * 1.05 + root.aly;
+        width: 14px; height: 24px; border-radius: 7px; background: #8ab4ff;
+    }
+    if root.x-kind == 2: Text {
+        x: root.eye-x(false) + root.ew + 8px; y: root.cy - 30px;
+        text: "z Z"; color: #9a9a9a; font-size: 24px; font-weight: 700; font-family: Theme.display;
+    }
+    if root.x-kind == 3: Rectangle {
+        Rectangle { x: root.eye-x(true) - 4px; y: root.cy + root.eh * 1.05; width: root.ew * 0.5; height: 10px; border-radius: 5px; background: #ff7aa2; opacity: 0.8; }
+        Rectangle { x: root.eye-x(false) + root.ew * 0.54; y: root.cy + root.eh * 1.05; width: root.ew * 0.5; height: 10px; border-radius: 5px; background: #ff7aa2; opacity: 0.8; }
+    }
+    if root.x-kind == 4: Rectangle {
+        x: root.eye-x(false) + root.ew + 12px; y: root.cy - 8px;
+        width: 12px; height: 20px; border-radius: 6px; background: #8ab4ff;
+    }
+    if root.x-kind == 5 || root.x-kind == 6: Text {
+        x: root.eye-x(false) + root.ew + 10px; y: root.cy - 48px;
+        text: root.x-kind == 5 ? "?" : "!"; color: #ffffff; font-size: 40px; font-weight: 800; font-family: Theme.display;
+    }
+    if root.x-kind == 7: Text {
+        x: root.eye-x(false) + root.ew + 6px; y: root.cy - 40px;
+        text: "✦ ✧"; color: #ffffff; font-size: 22px;
+    }
+
+    // the time, in the eyes' place, after a tap
+    if root.clock && root.mode == 0: Text {
+        y: root.cy; height: root.eh; width: root.width;
+        horizontal-alignment: center; vertical-alignment: center;
+        text: Sys.time; color: #ffffff; font-family: Theme.display; font-size: root.eh * 0.62; font-weight: 700;
+    }
+    if root.clock && root.mode == 0: Text {
+        y: root.cy + root.eh + 6px; width: root.width; horizontal-alignment: center;
+        text: Sys.date + (Sys.has-battery ? "  ·  " + Sys.battery + "%" : "");
+        color: #8a8a8a; font-family: Theme.body; font-size: 15px;
+    }
+
+    // DeskBot's sound bars under the eyes while it listens or speaks
+    property <bool> bars: MorphG.bot-active && (MorphG.bot-state == 1 || MorphG.bot-state == 3) && root.mode == 0;
+    property <float> wt: 0;
+    property <float> lv: sqrt(max(0, MorphG.level));
+    for k in 9: Rectangle {
+        property <float> kk: k - 4;
+        property <float> fall: 1 - self.kk * self.kk / 25;
+        property <float> hh: MorphG.bot-state == 1
+            ? 4 * (0.5 + 0.5 * sin((root.wt * 3 - self.kk * 0.8) * 1rad)) + 22 * root.lv * (0.6 + 0.4 * sin((root.wt * 11 + self.kk * 2.3) * 1rad))
+            : 26 * root.lv * (0.55 + 0.45 * sin((root.wt * 9 + self.kk * 1.7) * 1rad)) * (0.7 + 0.3 * sin((root.wt * 5.3 + self.kk * self.kk) * 1rad));
+        property <length> u: root.width / 240;
+        visible: root.bars;
+        width: 6.4 * self.u;
+        height: (2 * (1.5 + self.hh * self.fall) + 6.4) * self.u;
+        x: root.width / 2 + self.kk * 13 * self.u - self.width / 2;
+        y: root.cy + root.eh + 58px - self.height / 2;
+        border-radius: 3.2 * self.u;
+        background: #ffffff;
+    }
+    if MorphG.bot-active && root.mode == 0 && !root.bars: Text {
+        y: root.cy + root.eh + 52px; width: root.width; horizontal-alignment: center;
+        text: MorphG.bot-state == 2 ? @tr("thinking…") : MorphG.bot-state == 4 ? @tr("connecting…") : MorphG.bot-state == 5 ? @tr("can't reach DeskBot") : @tr("hold the eyes to talk");
+        color: #5a5a5a; font-family: Theme.body; font-size: 14px;
+    }
+
+    // colour only for meaning: charging, low battery, notifications
+    property <bool> low: Sys.has-battery && Sys.battery <= 15 && !Sys.charging;
+    if root.mode == 0 && !root.clock && (Sys.charging || root.low || Sys.notifications.length > 0): Rectangle {
+        x: (root.width - 10px) / 2; y: root.cy + root.eh + (MorphG.bot-active ? 100px : 48px);
+        width: 10px; height: 10px; border-radius: 5px;
+        background: Sys.charging ? #3ddc84 : root.low ? #ff5449 : #ffb300;
+    }
+    if root.call && root.mode == 0: Text {
+        y: root.cy + root.eh + 70px; width: root.width; horizontal-alignment: center;
+        text: @tr("Swipe up to answer, down to decline");
+        color: #8a8a8a; font-family: Theme.body; font-size: 15px;
+    }
+
+    // =====================================================================
+    // the real surfaces, over the pieces at the end of the morph
+    // =====================================================================
+    property <length> slide: (1 - root.real) * 24px;
+
+    // ---- 1: apps ----------------------------------------------------------
+    if root.mode == 1 && root.real > 0: Flickable {
+        y: root.top + 40px + root.slide; height: root.height - root.inset - root.top - 40px; width: root.width;
+        opacity: root.real;
+        content-height: ceil(Shell.apps.length / 4) * 100px + 140px;
+        property <length> cw: (root.width - 2 * root.pad) / 4;
+        for a[i] in Shell.apps: Rectangle {
+            x: root.pad + mod(i, 4) * parent.cw; y: 24px + floor(i / 4) * 100px; width: parent.cw; height: 96px;
+            AppIcon {
+                x: (parent.width - 60px) / 2; y: 0; size: 60px; app: a;
+                activated(x, y, s) => {
+                    if (a.id == "deskbot" || a.id == "org.cheip.DeskBot") { MorphG.open-deskbot(); root.go-home(); return; }
+                    Shell.open-app(a.id, x, y, s);
+                    root.mode = 0; root.p = 0;
+                }
+            }
+            Text {
+                y: 66px; width: parent.width; horizontal-alignment: center; overflow: elide;
+                text: a.name; color: #b0b0b0; font-family: Theme.body; font-size: 12px;
+            }
+        }
+    }
+
+    // ---- 2: controls ------------------------------------------------------
+    if root.mode == 2 && root.real > 0: Rectangle {
+        y: root.slide; height: root.height - root.inset;
+        opacity: root.real;
+        property <length> fw: root.width - 2 * root.pad;
+        Text {
+            x: root.pad; y: root.top - 16px; text: Sys.time; color: #ffffff; font-family: Theme.display; font-size: 40px; font-weight: 700;
+        }
+        Text {
+            x: root.pad; y: root.top + 34px; width: parent.fw; overflow: elide;
+            text: Sys.date + (Sys.has-battery ? "  ·  " + Sys.battery + "%" + (Sys.charging ? " ⚡" : "") : "");
+            color: #8a8a8a; font-family: Theme.body; font-size: 13px;
+        }
+        for k in 2: Rectangle {
+            property <float> v: k == 0 ? Sys.brightness : Sys.volume;
+            x: root.pad; y: root.top + 70px + k * 76px; width: parent.fw; height: 60px; border-radius: 30px;
+            background: #1a1a1a;
+            Rectangle {
+                x: 0; width: max(parent.height, parent.width * parent.v); height: parent.height;
+                border-radius: parent.border-radius; background: #ffffff;
+            }
+            Icon {
+                x: 20px; size: 22px; d: k == 0 ? Icons.brightness-f : Icons.speaker-f;
+                tint: #000000;
+            }
+            TouchArea {
+                function set(v: float) {
+                    if (k == 0) { Sys.brightness = v; Sys.brightness-changed(v); }
+                    else { Sys.volume = v; Sys.volume-changed(v); }
+                }
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); } }
+                moved => { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); }
+            }
+        }
+        // the quick toggles, round: white when on
+        property <length> tw: (self.fw - 24px) / 3;
+        for t[i] in Sys.toggles: Rectangle {
+            x: root.pad + mod(i, 3) * (parent.tw + 12px); y: root.top + 236px + floor(i / 3) * 84px;
+            width: parent.tw; height: 72px; border-radius: 36px;
+            background: t.on ? #ffffff : #000000;
+            border-color: #ffffff; border-width: t.on ? 0px : 1.5px;
+            animate background { duration: root.still ? 0ms : 160ms; }
+            Icon { x: 16px; size: 22px; d: t.glyph; tint: t.on ? #000000 : #ffffff; }
+            Text {
+                x: 46px; width: parent.width - 54px; overflow: elide; vertical-alignment: center;
+                text: t.label; color: t.on ? #000000 : #ffffff; font-family: Theme.body; font-size: 13px;
+            }
+            TouchArea { clicked => { Sys.toggle(t.id); root.react(1, 600ms); } }
+        }
+        // the eyes' own options and the power menu
+        property <length> orow: root.top + 236px + ceil(Sys.toggles.length / 3) * 84px + 8px;
+        for o[j] in [
+            { label: @tr("Eco eyes"), on: MorphG.eco },
+            { label: @tr("DeskBot"), on: MorphG.bot-active },
+            { label: @tr("Classic home"), on: false },
+            { label: @tr("Power"), on: false },
+        ]: Rectangle {
+            x: root.pad + mod(j, 2) * (parent.fw / 2 + 6px); y: parent.orow + floor(j / 2) * 60px;
+            width: parent.fw / 2 - 6px; height: 50px; border-radius: 25px;
+            background: o.on ? #ffffff : #000000;
+            border-color: #3a3a3a; border-width: o.on ? 0px : 1.5px;
+            Text {
+                text: o.label; color: o.on ? #000000 : #ffffff; font-family: Theme.body; font-size: 14px;
+            }
+            TouchArea {
+                clicked => {
+                    if (j == 0) { MorphG.set-eco(!MorphG.eco); }
+                    else if (j == 1) { MorphG.open-deskbot(); root.go-home(); }
+                    else if (j == 2) { root.go-home(); MorphG.set-active(false); }
+                    else { root.go-home(); Shell.power-menu = true; }
+                }
+            }
+        }
+    }
+
+    // ---- 3: recent apps ---------------------------------------------------
+    if root.mode == 3 && root.real > 0: Rectangle {
+        opacity: root.real;
+        if Shell.recents.length == 0: Text {
+            y: root.top + 70px; height: root.rh; width: root.width;
+            horizontal-alignment: center; vertical-alignment: center;
+            text: @tr("No recent apps"); color: #6a6a6a; font-family: Theme.body; font-size: 16px;
+        }
+        Flickable {
+            y: root.top + 50px; height: root.rh + 90px; width: root.width;
+            content-width: max(root.width, Shell.recents.length * (root.rw + 18px) + (root.width - root.rw) - 18px);
+            for r[i] in Shell.recents: Rectangle {
+                property <length> lift: 0px;
+                x: (root.width - root.rw) / 2 + i * (root.rw + 18px);
+                y: 20px + min(0px, self.lift);
+                width: root.rw; height: root.rh;
+                opacity: 1 + min(0px, self.lift) / 300px;
+                animate y { duration: cd.pressed || root.still ? 0ms : 260ms; easing: ease-out; }
+                border-radius: 28px; clip: true;
+                background: #000000; border-color: #ffffff; border-width: 2px;
+                if r.has-shot: Image {
+                    x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
+                    source: r.shot; image-fit: cover; image-rendering: smooth;
+                }
+                if !r.has-shot: Icon { size: 48px; d: r.glyph; tint: #ffffff; }
+                cd := TouchArea {
+                    // swipe a card up to close the app; a tap opens it
+                    moved => { parent.lift = self.mouse-y - self.pressed-y; }
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up) {
+                            if (parent.lift < -120px) { Shell.close-recent(r.id); }
+                            parent.lift = 0px;
+                        }
+                    }
+                    clicked => {
+                        if (abs(parent.lift) < 8px) {
+                            Shell.open-app(r.id, self.absolute-position.x, self.absolute-position.y, parent.width);
+                            root.mode = 0; root.p = 0;
+                        }
+                    }
+                }
+            }
+            for r[i] in Shell.recents: Text {
+                x: (root.width - root.rw) / 2 + i * (root.rw + 18px);
+                y: 30px + root.rh; width: root.rw; horizontal-alignment: center; overflow: elide;
+                text: r.name; color: #ffffff; font-family: Theme.body; font-size: 15px;
+            }
+        }
+        if Shell.recents.length > 0: Rectangle {
+            x: (root.width - 140px) / 2; y: root.height - root.inset - 76px; width: 140px; height: 44px; border-radius: 22px;
+            border-color: #ffffff; border-width: 1.5px;
+            Text { text: @tr("Close all"); color: #ffffff; font-family: Theme.body; font-size: 14px; }
+            TouchArea { clicked => { Shell.close-all(); root.react(31, 900ms); root.go-home(); } }
+        }
+    }
+
+    // ---- 4: notifications -------------------------------------------------
+    if root.mode == 4 && root.real > 0: Rectangle {
+        opacity: root.real;
+        if Sys.notifications.length == 0: Text {
+            y: root.top + 70px; height: 80px; width: root.width;
+            horizontal-alignment: center; vertical-alignment: center;
+            text: @tr("Nothing new"); color: #6a6a6a; font-family: Theme.body; font-size: 16px;
+        }
+        Flickable {
+            y: root.top + 70px + root.slide; height: root.height - root.inset - root.top - 160px; width: root.width;
+            content-height: Sys.notifications.length * 92px;
+            for n[i] in Sys.notifications: Rectangle {
+                property <length> dx: 0px;
+                x: root.pad + self.dx; y: i * 92px; width: root.width - 2 * root.pad; height: 80px;
+                border-radius: 40px; background: #ffffff;
+                opacity: 1 - abs(self.dx) / 300px;
+                animate x { duration: nt.pressed || root.still ? 0ms : 240ms; easing: ease-out; }
+                Icon { x: 22px; size: 24px; d: n.glyph; tint: #000000; }
+                Text {
+                    x: 60px; y: 14px; width: parent.width - 120px; overflow: elide;
+                    text: n.app; color: #000000; font-family: Theme.body; font-size: 13px; font-weight: 700;
+                }
+                Text {
+                    x: 60px; y: 34px; width: parent.width - 84px; height: 34px; overflow: elide; wrap: word-wrap;
+                    text: n.text; color: #1a1a1a; font-family: Theme.body; font-size: 14px;
+                }
+                Text {
+                    x: parent.width - 64px; y: 14px; width: 44px; horizontal-alignment: right;
+                    text: n.time; color: #6a6a6a; font-family: Theme.body; font-size: 12px;
+                }
+                nt := TouchArea {
+                    // sideways: dismiss; a tap opens
+                    moved => { parent.dx = self.mouse-x - self.pressed-x; }
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up) {
+                            if (abs(parent.dx) > 110px) { Shell.dismiss-notification(n.id); }
+                            parent.dx = 0px;
+                        }
+                    }
+                    clicked => {
+                        if (abs(parent.dx) < 8px) { Shell.open-notification(n.id); root.mode = 0; root.p = 0; }
+                    }
+                }
+            }
+        }
+        if Sys.notifications.length > 0: Rectangle {
+            x: (root.width - 140px) / 2; y: root.height - root.inset - 76px; width: 140px; height: 44px; border-radius: 22px;
+            border-color: #ffffff; border-width: 1.5px;
+            Text { text: @tr("Clear all"); color: #ffffff; font-family: Theme.body; font-size: 14px; }
+            TouchArea { clicked => { Shell.clear-notifications(); root.react(31, 900ms); root.go-home(); } }
+        }
+    }
+
+    // ---- life, without a constant animation --------------------------------
+    blink := Timer {
+        interval: 3.8s;
+        running: root.mode == 0 && !root.still && !root.clock && root.reaction < 0 && !root.night && !(Sys.has-battery && Sys.battery <= 15);
+        triggered => { root.lid = 0.06; reopen.running = true; }
+    }
+    reopen := Timer {
+        interval: 100ms; running: false;
+        triggered => { root.lid = 1; self.running = false; }
+    }
+    react-timer := Timer {
+        interval: root.react-for; running: false;
+        triggered => { root.reaction = -1; self.running = false; }
+    }
+    clock-timer := Timer {
+        interval: 3.5s; running: false;
+        triggered => { root.clock = false; self.running = false; }
+    }
+    // a small expression now and then; more often, and happier, when the
+    // phone is used a lot, sulky when it is left alone
+    property <int> idle-n: 0;
+    idle := Timer {
+        interval: root.affection > 0.6 ? 11s : 18s;
+        running: root.mode == 0 && !root.still && !MorphG.bot-active && !root.clock && !root.night;
+        triggered => {
+            root.idle-n += 1;
+            root.affection = max(0, root.affection - 0.03);
+            root.idle-emo = root.affection > 0.6 ? [1, 6, 36, 25, 4, 30, 18, 35][mod(root.idle-n, 8)]
+                : root.affection < 0.3 ? [38, 27, 29, 40, 10, 28][mod(root.idle-n, 6)]
+                : [15, 6, 28, 1, 33, 36, 20, 39, 27, 7, 16, 30, 18, 34][mod(root.idle-n, 14)];
+            idle-end.running = true;
+        }
+    }
+    idle-end := Timer {
+        interval: 2.4s; running: false;
+        triggered => { root.idle-emo = -1; self.running = false; }
+    }
+    // music beat and call pulse: only while they happen
+    beat-timer := Timer {
+        interval: root.call ? 600ms : 480ms;
+        running: (root.music || root.call) && root.mode == 0 && !root.still;
+        triggered => { root.beat = root.beat > 0.5 ? 0 : 1; }
+    }
+    // the sound bars move only while DeskBot listens or speaks
+    wave-timer := Timer {
+        interval: 33ms;
+        running: root.bars && !root.still;
+        triggered => { root.wt += 0.033; }
+    }
+}

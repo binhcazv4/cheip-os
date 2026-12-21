@@ -222,6 +222,76 @@ fn main() {
         return;
     }
 
+    // CHEIP_ONLY=morphemo: the 45 expressions, one by one (DeskBot's path)
+    if std::env::var("CHEIP_ONLY").map(|v| v == "morphemo").unwrap_or(false) {
+        let m = ui.global::<cheip_shell::MorphG>();
+        m.set_active(true);
+        ctx.advance(1500);
+        shell.invoke_unlock();
+        ctx.advance(1200);
+        m.set_bot_active(true);
+        for i in 0..45 {
+            m.set_emo(i);
+            ctx.advance(600);
+            ctx.shot(&format!("emo-{i:02}"));
+        }
+        m.set_bot_active(false);
+        ctx.advance(600);
+        m.set_ping_emo(8);
+        m.set_ping(m.get_ping() + 1);
+        ctx.advance(400);
+        ctx.shot("ping-surprised");
+        return;
+    }
+    // CHEIP_ONLY=morph: MORPH OS, the eyes as the home: expressions, a
+    // swipe caught half way, every surface, DeskBot listening
+    if std::env::var("CHEIP_ONLY").map(|v| v == "morph").unwrap_or(false) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let m = ui.global::<cheip_shell::MorphG>();
+        m.set_active(true);
+        ctx.advance(1500);
+        shell.invoke_unlock();
+        ctx.advance(1200);
+        ctx.shot("morph-home");
+        for (i, e) in [(1, "happy"), (4, "loving"), (11, "crying"), (15, "thinking"), (23, "dizzy"), (25, "starstruck")] {
+            m.set_ping_emo(i);
+            m.set_ping(m.get_ping() + 1);
+            ctx.advance(500);
+            ctx.shot(&format!("morph-emo-{e}"));
+        }
+        ctx.advance(2000);
+        let sz = ui.window().size().to_logical(ui.window().scale_factor());
+        let (x, y0) = (sz.width / 2.0, sz.height * 0.75);
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(x, y0), button: PointerEventButton::Left });
+        for k in 1..=8 {
+            ctx.advance(16);
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y0 - k as f32 * 16.0) });
+        }
+        ctx.advance(16);
+        ctx.shot("morph-swipe-half");
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(x, y0 - 128.0), button: PointerEventButton::Left });
+        ctx.advance(900);
+        ctx.shot("morph-apps");
+        for (s, name) in [(2, "controls"), (3, "recents"), (4, "notifications")] {
+            m.set_home_req(m.get_home_req() + 1);
+            ctx.advance(800);
+            m.set_want(s);
+            ctx.advance(900);
+            ctx.shot(&format!("morph-{name}"));
+        }
+        m.set_home_req(m.get_home_req() + 1);
+        ctx.advance(800);
+        m.set_bot_active(true);
+        m.set_bot_state(1);
+        m.set_level(0.6);
+        ctx.advance(700);
+        ctx.shot("morph-deskbot-listening");
+        m.set_bot_state(3);
+        m.set_emo(1);
+        ctx.advance(700);
+        ctx.shot("morph-deskbot-speaking");
+        return;
+    }
     // CHEIP_ONLY=detoxpick: the Detox app list dragged to its end
     if std::env::var("CHEIP_ONLY").map(|v| v == "detoxpick").unwrap_or(false) {
         use slint::platform::{PointerEventButton, WindowEvent};
