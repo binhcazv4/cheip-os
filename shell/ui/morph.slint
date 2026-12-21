@@ -270,7 +270,8 @@ export component MorphHome inherits Rectangle {
                 }
                 root.dragging = true;
                 if (root.mode == 0) {
-                    root.mode = vertical ? (dy < 0 ? 1 : 2) : (dx < 0 ? 3 : 4);
+                    // up apps, right controls, left recents, down notifications
+                    root.mode = vertical ? (dy < 0 ? 1 : 4) : (dx < 0 ? 3 : 2);
                 }
             }
             if (!root.dragging) { return; }
@@ -278,7 +279,7 @@ export component MorphHome inherits Rectangle {
                 root.look-x = clamp(dx / 6, -24px, 24px);
                 root.look-y = clamp(dy / 10, -18px, 18px);
             }
-            let along = root.mode == 1 ? -dy : root.mode == 2 ? dy : root.mode == 3 ? -dx : dx;
+            let along = root.mode == 1 ? -dy : root.mode == 2 ? dx : root.mode == 3 ? -dx : dy;
             root.p = clamp(along / 280px, 0, 1);
         }
         clicked => {
