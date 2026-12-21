@@ -3,6 +3,7 @@
 // window through Kbd.key, handled in Rust with dispatch_event.
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "components.slint";
+import { Shell } from "data.slint";
 
 export global Kbd {
     callback key(string);
@@ -26,6 +27,11 @@ export global Kbd {
     in-out property <bool> clip-open: false;
     // a copied text tapped in the list: typed into the field
     callback paste-clip(string);
+    // Terminal row (outside apps): Esc, Tab, Ctrl, Alt, arrows. Ctrl and Alt
+    // hold for the next key only
+    in-out property <bool> term: false;
+    in-out property <bool> ctrl: false;
+    in-out property <bool> alt: false;
 }
 
 // An action of the edit bar: an icon, only there when it can do something
@@ -199,7 +205,10 @@ export component Keyboard inherits Rectangle {
     background: Theme.container;
     init => { Kbd.kw = root.width; }
     changed width => { Kbd.kw = root.width; }
-    height: root.bar-h + 4 * root.key-h + 4 * root.gap + (root.compact ? 14px : 26px);
+    // outside apps (Console and the like) get the terminal row
+    property <bool> term-on: Kbd.term || (Shell.wl-app && Shell.app-open);
+    property <length> term-h: root.compact ? 30px : 40px;
+    height: root.bar-h + 4 * root.key-h + 4 * root.gap + (root.term-on ? root.term-h + root.gap : 0px) + (root.compact ? 14px : 26px);
 
     VerticalLayout {
         padding: root.compact ? 4px : 6px;
@@ -217,6 +226,26 @@ export component Keyboard inherits Rectangle {
             if Kbd.clips.length > 0 && !Kbd.selecting: EditKey { icon: Icons.paste; label: @tr("Paste"); tap => { Kbd.paste-clip(Kbd.clips[0]); } }
             Rectangle { }
             if Kbd.clips.length > 0: EditKey { icon: Icons.history; label: Kbd.selecting ? "" : @tr("Clipboard"); on: Kbd.clip-open; tap => { Kbd.clip-open = !Kbd.clip-open; Kbd.selecting = false; } }
+            // put the keyboard away without pressing Enter
+            EditKey { label: "⌄"; tap => { Kbd.ctrl = false; Kbd.alt = false; root.done(); } }
+        }
+
+        // Terminal keys: what a phone keyboard lacks for a shell
+        if root.term-on && !Kbd.clip-open: HorizontalLayout {
+            height: root.term-h;
+            spacing: 4px;
+            KeyCap { label: "Esc"; tap => { Kbd.key(Key.Escape); } }
+            KeyCap { label: "Tab"; tap => { Kbd.key(Key.Tab); } }
+            KeyCap { label: "Ctrl"; accent: true; active: Kbd.ctrl; tap => { Kbd.ctrl = !Kbd.ctrl; } }
+            KeyCap { label: "Alt"; accent: true; active: Kbd.alt; tap => { Kbd.alt = !Kbd.alt; } }
+            KeyCap { label: "←"; repeat: true; tap => { Kbd.key(Key.LeftArrow); } }
+            KeyCap { label: "↑"; repeat: true; tap => { Kbd.key(Key.UpArrow); } }
+            KeyCap { label: "↓"; repeat: true; tap => { Kbd.key(Key.DownArrow); } }
+            KeyCap { label: "→"; repeat: true; tap => { Kbd.key(Key.RightArrow); } }
+            KeyCap { label: "|"; tap => { Kbd.key("|"); } }
+            KeyCap { label: "~"; tap => { Kbd.key("~"); } }
+            KeyCap { label: "/"; tap => { Kbd.key("/"); } }
+            KeyCap { label: "-"; tap => { Kbd.key("-"); } }
         }
 
         // The clipboard: the last copied texts, tap one to type it

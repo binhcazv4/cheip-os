@@ -35,6 +35,9 @@ pub const CURATED: &[Curated] = &[
     Curated { pkg: "dino", name: "Dino", summary: "Chat over XMPP", category: "Social", desktop: "im.dino.Dino", about: "Modern XMPP chat with encryption, group chats and file sharing.", hidden: false },
     Curated { pkg: "komikku", name: "Komikku", summary: "Read manga and comics", category: "Books", desktop: "info.febvre.Komikku", about: "Reads manga, webtoons and comics from many online sources or from files, made for phones.", hidden: false },
     Curated { pkg: "solanum", name: "Solanum", summary: "Focus timer", category: "Tools", desktop: "org.gnome.Solanum", about: "Work in short focused sessions with breaks in between, the Pomodoro way.", hidden: false },
+    // J2 Prime (armv7, 1.4 GB, no GL for clients): from Arch Linux ARM with pacman
+    Curated { pkg: "foot", name: "Terminal", summary: "A fast, light terminal", category: "Tools", desktop: "foot", about: "A Linux shell in a light Wayland terminal, with Esc, Tab, Ctrl, Alt and arrows on the keyboard.", hidden: false },
+    Curated { pkg: "netsurf", name: "NetSurf", summary: "A light web browser", category: "Internet", desktop: "netsurf", about: "A small, fast browser for slow phones: pages load in a few MB of memory. No JavaScript, so some sites will not work.", hidden: false },
     Curated { pkg: "gnome-mines", name: "Mines", summary: "Clear the field, mind the mines", category: "Games", desktop: "org.gnome.Mines", about: "The puzzle of the hidden mines, in small, medium and large fields.", hidden: true },
 ];
 
