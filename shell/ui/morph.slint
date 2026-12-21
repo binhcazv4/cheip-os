@@ -446,7 +446,7 @@ export component MorphHome inherits Rectangle {
             AppIcon {
                 x: (parent.width - 60px) / 2; y: 0; size: 60px; app: a;
                 activated(x, y, s) => {
-                    if (a.id == "deskbot" || a.id == "org.cheip.DeskBot") { MorphG.open-deskbot(); root.go-home(); return; }
+                    if (a.name == "DeskBot" || a.id == "deskbot" || a.id == "linux.org.cheip.DeskBot") { MorphG.open-deskbot(); root.go-home(); return; }
                     Shell.open-app(a.id, x, y, s);
                     root.mode = 0; root.p = 0;
                 }
