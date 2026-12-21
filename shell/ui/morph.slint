@@ -233,78 +233,86 @@ export component MorphHome inherits Rectangle {
     property <bool> decided: false;
     property <bool> holding: false;
     property <bool> on-eyes: false;
+    // one gesture, wherever it starts: the eyes, a surface's empty space
+    property <bool> opened-at-start: false;
+    function g-down(x: length, y: length) {
+        root.sx = x;
+        root.sy = y;
+        root.decided = false;
+        root.opened-at-start = root.mode != 0 && root.p > 0.5;
+        root.on-eyes = root.mode == 0 && y > root.cy - 60px && y < root.cy + root.eh + 60px;
+        if (root.mode == 0 && !root.still) {
+            // the eyes turn to the finger
+            root.look-x = clamp((x - root.width / 2) / 9, -20px, 20px);
+            root.look-y = clamp((y - root.cy - root.eh / 2) / 14, -16px, 16px);
+        }
+        if (MorphG.bot-active && root.on-eyes) { hold.running = true; }
+    }
+    function g-up() {
+        hold.running = false;
+        if (root.holding) {
+            root.holding = false;
+            MorphG.bot-touch("@IN up");
+        } else if (root.decided && root.dragging) {
+            root.release();
+        } else if (root.mode == 0) {
+            root.look-x = 0px;
+            root.look-y = 0px;
+        }
+    }
+    function g-move(x: length, y: length) {
+        if (root.holding || root.mode == 5) { return; }
+        let dx = x - root.sx;
+        let dy = y - root.sy;
+        if (!root.decided && (abs(dx) > 10px || abs(dy) > 10px)) {
+            root.decided = true;
+            hold.running = false;
+            let vertical = abs(dy) > abs(dx);
+            if (root.mode == 0 && root.call) {
+                // a call: up answers, down declines
+                if (vertical) {
+                    if (dy < 0) { Phone.answer(); root.react(1, 900ms); } else { Phone.hangup(); root.react(10, 1.2s); }
+                }
+                return;
+            }
+            if (root.mode == 0 && root.music && root.on-eyes && !vertical) {
+                // music: a sideways flick on the eyes changes the song
+                if (dx < 0) { Audio.next(); } else { Audio.prev(); }
+                root.react(36, 700ms);
+                return;
+            }
+            root.dragging = true;
+            if (root.mode == 0) {
+                // up apps, right controls, left recents, down notifications
+                root.mode = vertical ? (dy < 0 ? 1 : 4) : (dx < 0 ? 3 : 2);
+            }
+        }
+        if (!root.dragging) { return; }
+        if (!root.still && root.mode == 0) {
+            root.look-x = clamp(dx / 6, -24px, 24px);
+            root.look-y = clamp(dy / 10, -18px, 18px);
+        }
+        let along = root.mode == 1 ? -dy : root.mode == 2 ? dx : root.mode == 3 ? -dx : dy;
+        // an open surface closes the way it came: any drag away from it
+        root.p = root.opened-at-start ? clamp(1 + min(0px, along) / 280px, 0, 1) : clamp(along / 280px, 0, 1);
+    }
+    function g-click() {
+        if (root.decided || root.holding || root.mode == 5) { return; }
+        if (root.mode != 0) { root.go-home(); return; }
+        root.affection = min(1, root.affection + 0.05);
+        if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
+        // a tap: the eyes become the time for a moment
+        root.clock = true;
+        clock-timer.running = false;
+        clock-timer.running = true;
+    }
     touch := TouchArea {
         pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.down) {
-                root.sx = self.mouse-x;
-                root.sy = self.mouse-y;
-                root.decided = false;
-                root.on-eyes = self.mouse-y > root.cy - 60px && self.mouse-y < root.cy + root.eh + 60px;
-                if (root.mode == 0 && !root.still) {
-                    // the eyes turn to the finger
-                    root.look-x = clamp((self.mouse-x - root.width / 2) / 9, -20px, 20px);
-                    root.look-y = clamp((self.mouse-y - root.cy - root.eh / 2) / 14, -16px, 16px);
-                }
-                if (MorphG.bot-active && root.mode == 0 && root.on-eyes) { hold.running = true; }
-            }
-            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
-                hold.running = false;
-                if (root.holding) {
-                    root.holding = false;
-                    MorphG.bot-touch("@IN up");
-                } else if (root.decided && root.dragging) {
-                    root.release();
-                } else if (root.mode == 0) {
-                    root.look-x = 0px;
-                    root.look-y = 0px;
-                }
-            }
+            if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x, self.mouse-y); }
+            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
         }
-        moved => {
-            if (root.holding || root.mode == 5) { return; }
-            let dx = self.mouse-x - root.sx;
-            let dy = self.mouse-y - root.sy;
-            if (!root.decided && (abs(dx) > 10px || abs(dy) > 10px)) {
-                root.decided = true;
-                hold.running = false;
-                let vertical = abs(dy) > abs(dx);
-                if (root.call) {
-                    // a call: up answers, down declines
-                    if (vertical) {
-                        if (dy < 0) { Phone.answer(); root.react(1, 900ms); } else { Phone.hangup(); root.react(10, 1.2s); }
-                    }
-                    return;
-                }
-                if (root.music && root.on-eyes && !vertical) {
-                    // music: a sideways flick on the eyes changes the song
-                    if (dx < 0) { Audio.next(); } else { Audio.prev(); }
-                    root.react(36, 700ms);
-                    return;
-                }
-                root.dragging = true;
-                if (root.mode == 0) {
-                    // up apps, right controls, left recents, down notifications
-                    root.mode = vertical ? (dy < 0 ? 1 : 4) : (dx < 0 ? 3 : 2);
-                }
-            }
-            if (!root.dragging) { return; }
-            if (!root.still) {
-                root.look-x = clamp(dx / 6, -24px, 24px);
-                root.look-y = clamp(dy / 10, -18px, 18px);
-            }
-            let along = root.mode == 1 ? -dy : root.mode == 2 ? dx : root.mode == 3 ? -dx : dy;
-            root.p = clamp(along / 280px, 0, 1);
-        }
-        clicked => {
-            if (root.decided || root.holding || root.mode == 5) { return; }
-            if (root.mode != 0) { root.go-home(); return; }
-            root.affection = min(1, root.affection + 0.05);
-            if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
-            // a tap: the eyes become the time for a moment
-            root.clock = true;
-            clock-timer.running = false;
-            clock-timer.running = true;
-        }
+        moved => { root.g-move(self.mouse-x, self.mouse-y); }
+        clicked => { root.g-click(); }
         double-clicked => {
             if (root.mode == 0 && !MorphG.bot-active) { root.clock = false; root.react(2, 1.2s); }
         }
@@ -450,8 +458,21 @@ export component MorphHome inherits Rectangle {
     property <length> slide: (1 - root.real) * 24px;
 
     // ---- 1: apps ----------------------------------------------------------
+    TouchArea {
+        visible: root.mode == 1 && root.real > 0;
+        // empty space: the same gesture as on the eyes (tap or drag back = home)
+        property <length> ox: self.absolute-position.x - root.absolute-position.x;
+        property <length> oy: self.absolute-position.y - root.absolute-position.y;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+            if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+        }
+        moved => { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+        clicked => { root.g-click(); }
+    }
     Flickable {
         visible: root.mode == 1 && root.real > 0;
+        interactive: self.content-height > self.height;
         y: root.top + 40px + root.slide; height: root.height - root.inset - root.top - 40px; width: root.width;
         opacity: root.real;
         content-height: ceil(Shell.apps.length / 4) * 100px + 140px;
@@ -476,6 +497,17 @@ export component MorphHome inherits Rectangle {
     // ---- 2: controls ------------------------------------------------------
     Rectangle {
         visible: root.mode == 2 && root.real > 0;
+        TouchArea {
+            // empty space: the same gesture as on the eyes (tap or drag back = home)
+            property <length> ox: self.absolute-position.x - root.absolute-position.x;
+            property <length> oy: self.absolute-position.y - root.absolute-position.y;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+                if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+            }
+            moved => { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+            clicked => { root.g-click(); }
+        }
         y: root.slide; height: root.height - root.inset;
         opacity: root.real;
         property <length> fw: root.width - 2 * root.pad;
@@ -554,6 +586,17 @@ export component MorphHome inherits Rectangle {
     // ---- 3: recent apps ---------------------------------------------------
     Rectangle {
         visible: root.mode == 3 && root.real > 0;
+        TouchArea {
+            // empty space: the same gesture as on the eyes (tap or drag back = home)
+            property <length> ox: self.absolute-position.x - root.absolute-position.x;
+            property <length> oy: self.absolute-position.y - root.absolute-position.y;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+                if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+            }
+            moved => { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+            clicked => { root.g-click(); }
+        }
         opacity: root.real;
         if Shell.recents.length == 0: Text {
             y: root.top + 70px; height: root.rh; width: root.width;
@@ -563,6 +606,7 @@ export component MorphHome inherits Rectangle {
         Flickable {
             y: root.top + 50px; height: root.rh + 90px; width: root.width;
             content-width: max(root.width, Shell.recents.length * (root.rw + 18px) + (root.width - root.rw) - 18px);
+            interactive: self.content-width > self.width;
             for r[i] in Shell.recents: Rectangle {
                 property <length> lift: 0px;
                 x: (root.width - root.rw) / 2 + i * (root.rw + 18px);
@@ -611,6 +655,17 @@ export component MorphHome inherits Rectangle {
     // ---- 4: notifications -------------------------------------------------
     Rectangle {
         visible: root.mode == 4 && root.real > 0;
+        TouchArea {
+            // empty space: the same gesture as on the eyes (tap or drag back = home)
+            property <length> ox: self.absolute-position.x - root.absolute-position.x;
+            property <length> oy: self.absolute-position.y - root.absolute-position.y;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+                if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+            }
+            moved => { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+            clicked => { root.g-click(); }
+        }
         opacity: root.real;
         if Sys.notifications.length == 0: Text {
             y: root.top + 70px; height: 80px; width: root.width;
@@ -620,6 +675,7 @@ export component MorphHome inherits Rectangle {
         Flickable {
             y: root.top + 70px + root.slide; height: root.height - root.inset - root.top - 160px; width: root.width;
             content-height: Sys.notifications.length * 92px;
+            interactive: self.content-height > self.height;
             for n[i] in Sys.notifications: Rectangle {
                 property <length> dx: 0px;
                 x: root.pad + self.dx; y: i * 92px; width: root.width - 2 * root.pad; height: 80px;
