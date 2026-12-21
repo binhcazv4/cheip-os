@@ -125,7 +125,7 @@ export component MorphHome inherits Rectangle {
     // they spring to the end with a small overshoot
     animate p { duration: root.dragging || root.still ? 0ms : 460ms; easing: cubic-bezier(0.2, 1.15, 0.3, 1); }
     changed p => {
-        if (root.p <= 0.001 && !root.dragging) { root.mode = 0; MorphG.surface = 0; }
+        if (root.p <= 0.001 && !root.dragging) { root.mode = 0; MorphG.surface = 0; root.apps-scroll = 0px; }
     }
     changed mode => { MorphG.surface = root.mode; }
     changed home-req => { root.go-home(); }
@@ -235,7 +235,22 @@ export component MorphHome inherits Rectangle {
     property <bool> on-eyes: false;
     // one gesture, wherever it starts: the eyes, a surface's empty space
     property <bool> opened-at-start: false;
+    // the apps scroll by the same gesture, with a little momentum
+    property <length> apps-view: root.height - root.inset - root.top - 40px;
+    property <length> apps-max: max(0px, ceil(Shell.apps.length / 4) * 100px + 140px - root.apps-view);
+    property <length> apps-scroll: 0px;
+    property <bool> scrolling: false;
+    property <length> scroll-start: 0px;
+    property <length> last-y: 0px;
+    property <duration> last-t: 0ms;
+    property <float> vel: 0;
+    animate apps-scroll { duration: root.scrolling || root.still ? 0ms : 420ms; easing: cubic-bezier(0.1, 0.7, 0.2, 1); }
     function g-down(x: length, y: length) {
+        root.scrolling = false;
+        root.scroll-start = root.apps-scroll;
+        root.last-y = y;
+        root.last-t = animation-tick();
+        root.vel = 0;
         root.sx = x;
         root.sy = y;
         root.decided = false;
@@ -250,6 +265,11 @@ export component MorphHome inherits Rectangle {
     }
     function g-up() {
         hold.running = false;
+        if (root.scrolling) {
+            root.scrolling = false;
+            root.apps-scroll = clamp(root.apps-scroll + root.vel * 240px, 0px, root.apps-max);
+            return;
+        }
         if (root.holding) {
             root.holding = false;
             MorphG.bot-touch("@IN up");
@@ -264,10 +284,26 @@ export component MorphHome inherits Rectangle {
         if (root.holding || root.mode == 5) { return; }
         let dx = x - root.sx;
         let dy = y - root.sy;
+        if (root.scrolling) {
+            root.apps-scroll = clamp(root.scroll-start - dy, 0px, root.apps-max);
+            let t = animation-tick();
+            if (t > root.last-t) { root.vel = (root.last-y - y) / 1px / ((t - root.last-t) / 1ms); }
+            root.last-y = y;
+            root.last-t = t;
+            return;
+        }
         if (!root.decided && (abs(dx) > 10px || abs(dy) > 10px)) {
             root.decided = true;
             hold.running = false;
             let vertical = abs(dy) > abs(dx);
+            // the open apps: a drag scrolls, except a pull down from the top
+            if (root.mode == 1 && root.p > 0.5 && vertical && root.apps-max > 0px && !(dy > 0 && root.apps-scroll <= 0px)) {
+                root.scrolling = true;
+                root.scroll-start = root.apps-scroll;
+                root.last-y = y;
+                root.last-t = animation-tick();
+                return;
+            }
             if (root.mode == 0 && root.call) {
                 // a call: up answers, down declines
                 if (vertical) {
@@ -472,7 +508,9 @@ export component MorphHome inherits Rectangle {
     }
     Flickable {
         visible: root.mode == 1 && root.real > 0;
-        interactive: self.content-height > self.height;
+        // scrolled by the shared gesture (a pull down at the top closes)
+        interactive: false;
+        viewport-y: -root.apps-scroll;
         y: root.top + 40px + root.slide; height: root.height - root.inset - root.top - 40px; width: root.width;
         opacity: root.real;
         content-height: ceil(Shell.apps.length / 4) * 100px + 140px;
