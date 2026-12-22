@@ -222,7 +222,7 @@ fn main() {
         return;
     }
 
-    // CHEIP_ONLY=morphemo: the 45 expressions, one by one (DeskBot's path)
+    // CHEIP_ONLY=morphemo: every expression, one by one (DeskBot's path)
     if std::env::var("CHEIP_ONLY").map(|v| v == "morphemo").unwrap_or(false) {
         let m = ui.global::<cheip_shell::MorphG>();
         m.set_active(true);
@@ -230,10 +230,10 @@ fn main() {
         shell.invoke_unlock();
         ctx.advance(1200);
         m.set_bot_active(true);
-        for i in 0..45 {
+        for i in 0..cheip_shell::morph_engine::EXPR.len() as i32 {
             m.set_emo(i);
             ctx.advance(600);
-            ctx.shot(&format!("emo-{i:02}"));
+            ctx.shot(&format!("emo-{i:02}-{}", cheip_shell::morph_engine::EXPR[i as usize].name));
         }
         m.set_bot_active(false);
         ctx.advance(600);
@@ -281,14 +281,66 @@ fn main() {
         }
         m.set_home_req(m.get_home_req() + 1);
         ctx.advance(800);
+        // the eyes flow: a few frames of each change
+        let mut flow = |ctx: &mut Ctx, name: &str| {
+            for k in 0..6 {
+                ctx.advance(if k == 0 { 48 } else { 64 });
+                ctx.shot(&format!("flow-{name}-{k}"));
+            }
+            ctx.advance(600);
+        };
+        let tap = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        };
+        for s in 1..=4 {
+            m.set_want(s);
+            flow(&mut ctx, ["", "apps", "controls", "recents", "notifications"][s as usize]);
+            m.set_home_req(m.get_home_req() + 1);
+            ctx.advance(900);
+        }
+        tap(sz.width / 2.0, sz.height * 0.8);
+        flow(&mut ctx, "clock");
+        ctx.advance(4000);
+        ui.global::<Sys>().set_media_active(true);
+        cheip_shell::ctl_morph::volume_key(&ui);
+        flow(&mut ctx, "volume");
+        ctx.advance(2000);
+        let n = slint::Model::row_data(&ui.global::<Sys>().get_notifications(), 0);
+        if let Some(n) = n {
+            println!("peek: {}", cheip_shell::ctl_morph::peek(&ui, &n));
+            flow(&mut ctx, "message");
+            ctx.advance(5000);
+        }
+        // an app opens from the apps, closes into the eyes
+        m.set_want(1);
+        ctx.advance(1000);
+        tap(sz.width * 0.15, 150.0);
+        flow(&mut ctx, "app-opens");
+        ctx.advance(1000);
+        shell.invoke_close_app();
+        for k in 0..9 {
+            ctx.advance(48);
+            ctx.shot(&format!("flow-app-closes-{k}"));
+        }
+        ctx.advance(1000);
+        ctx.shot("flow-app-closed");
         m.set_bot_active(true);
         m.set_bot_state(1);
-        m.set_level(0.6);
-        ctx.advance(700);
-        ctx.shot("morph-deskbot-listening");
+        for k in 0..6 {
+            cheip_shell::ctl_morph::test_voice(&ui, 0.6);
+            ctx.advance(80);
+            ctx.shot(&format!("bot-listening-{k}"));
+        }
+        m.set_bot_state(2);
+        flow(&mut ctx, "bot-thinking");
         m.set_bot_state(3);
         m.set_emo(1);
-        ctx.advance(700);
+        for _ in 0..8 {
+            cheip_shell::ctl_morph::test_voice(&ui, 0.8);
+            ctx.advance(80);
+        }
         ctx.shot("morph-deskbot-speaking");
         return;
     }

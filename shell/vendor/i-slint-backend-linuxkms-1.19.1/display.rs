@@ -126,6 +126,15 @@ pub(crate) fn runtime_rotation() -> Option<RenderingRotation> {
     }
 }
 
+/// The rotation of the picture on the screen now, in degrees (for drawing
+/// under the interface in a rendering notifier)
+pub fn rotation_degrees() -> u32 {
+    runtime_rotation().map_or_else(
+        || std::env::var("SLINT_KMS_ROTATION").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+        |r| r.degrees() as u32,
+    )
+}
+
 impl RenderingRotation {
     /// Touch point on the unrotated screen (logical units, screen w x h) to
     /// the rotated window

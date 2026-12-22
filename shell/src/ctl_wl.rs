@@ -330,12 +330,19 @@ pub fn start(ui: &AppWindow) {
     // once as before
     let installed = ui
         .window()
-        .set_rendering_notifier(|state, _| {
-            if matches!(state, slint::RenderingState::AfterRendering) && PRESENT_PENDING.with(|p| p.replace(false)) {
-                presented();
+        .set_rendering_notifier(|state, api| match state {
+            // MORPH's eyes, under the interface
+            slint::RenderingState::BeforeRendering => crate::ctl_morph::before_frame(api),
+            slint::RenderingState::AfterRendering => {
+                if PRESENT_PENDING.with(|p| p.replace(false)) {
+                    presented();
+                }
+                crate::ctl_morph::after_frame();
             }
+            _ => {}
         })
         .is_ok();
+    crate::ctl_morph::notifier(installed);
     PACED.store(installed, Ordering::Relaxed);
     if let (Some(h), Ok(mut s)) = (&h, SOCKET.lock()) {
         *s = Some(h.socket.clone());

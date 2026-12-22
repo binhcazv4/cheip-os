@@ -472,7 +472,7 @@ pub fn post(ui: &AppWindow, st: &mut State, app_id: &str, title: &str, text: &st
     if st.toggle_on("dnd") {
         return id;
     }
-    if !in_app {
+    if !in_app && !crate::ctl_morph::peek(ui, &item) {
         shell.set_headsup(item);
         shell.set_headsup_shown(true);
         let t = slint::Timer::default();
@@ -785,8 +785,14 @@ pub fn on_key(k: crate::keys::Key) {
             drop(s);
             take_screenshot(&ui);
         }
-        crate::keys::Key::VolumeUp => volume_step(&ui, &mut s, 1),
-        crate::keys::Key::VolumeDown => volume_step(&ui, &mut s, -1),
+        crate::keys::Key::VolumeUp => {
+            volume_step(&ui, &mut s, 1);
+            crate::ctl_morph::volume_key(&ui);
+        }
+        crate::keys::Key::VolumeDown => {
+            volume_step(&ui, &mut s, -1);
+            crate::ctl_morph::volume_key(&ui);
+        }
         crate::keys::Key::Home => {
             // Screen off: wake it like a short press of power
             if s.screen_off {

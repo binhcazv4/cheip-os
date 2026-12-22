@@ -65,7 +65,7 @@ mod dlopen;
 mod display;
 /// Cheip OS: turn the screen at runtime (auto-rotate)
 #[cfg(target_os = "linux")]
-pub use display::set_runtime_rotation;
+pub use display::{rotation_degrees, set_runtime_rotation};
 /// Cheip OS: panel off/on through DPMS
 #[cfg(all(target_os = "linux", feature = "drm"))]
 pub use drmoutput::{screen_blanked, set_screen_blank};

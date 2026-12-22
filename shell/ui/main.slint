@@ -126,7 +126,9 @@ export component AppWindow inherits Window {
     title: @tr("Cheip OS");
     preferred-width: 360px;
     preferred-height: 640px;
-    background: Theme.surface;
+    // (black under MORPH's home, which is see-through: the GPU draws the eyes
+    // between this and the interface)
+    background: root.morph-on && Shell.screen == ScreenId.home ? #000000 : Theme.surface;
     default-font-family: "Google Sans Flex";
 
     property <bool> unlocked: Shell.screen != ScreenId.lock;
@@ -195,6 +197,7 @@ export component AppWindow inherits Window {
     }
     if root.morph-on: MorphHome {
         width: root.width; height: root.height; inset: 0px;
+        over: host.t;
         visible: root.awake && Shell.screen == ScreenId.home && !(Shell.app-open && !root.dragging && host.t > 0.999);
         open-switcher => { rotwrap.into-switcher(); }
     }
@@ -256,8 +259,24 @@ export component AppWindow inherits Window {
         property <length> from-h: Shell.from-h >= 0px ? Shell.from-h : Shell.from-size;
         height: self.from-h + (self.card-h - self.from-h) * self.t;
         border-radius: (Shell.from-h >= 0px ? 20px : Shell.from-size * 0.4) * (1 - self.t) + 32px * min(1, self.dp * 4) * self.t;
-        visible: root.awake && self.t > 0.002;
+        visible: root.awake && self.t > (self.to-eyes ? 0.05 : 0.002);
         clip: true;
+        // MORPH: a closing window becomes one white pill where the eyes are,
+        // and the pill parts into them (Engine::from_app)
+        property <bool> to-eyes: false;
+        property <bool> app-now: Shell.app-open;
+        changed app-now => {
+            self.to-eyes = !self.app-now && root.morph-on && Shell.screen == ScreenId.home && !MorphG.to-recents;
+            if (self.app-now) { MorphG.to-recents = false; }
+            if (self.to-eyes) {
+                let ew = min(96px, min(root.width, root.height) * 0.2);
+                Shell.from-x = root.width / 2 - ew * 1.36;
+                Shell.from-y = root.height * 0.44 - ew * 0.715;
+                Shell.from-size = ew * 2.72;
+                Shell.from-h = ew * 1.43;
+            }
+        }
+        if host.to-eyes: Rectangle { z: 2; background: #ffffff; opacity: clamp(1.15 - host.t * 2.2, 0, 1); }
         background: Theme.surface;
 
         // While the window moves (opening, closing, the swipe) draw the app's
@@ -441,6 +460,7 @@ export component AppWindow inherits Window {
         // MORPH: the recent apps are a surface of the eyes
         if (root.morph-on) {
             if (Shell.app-open) {
+                MorphG.to-recents = true;
                 Shell.from-x = root.width * 0.19;
                 Shell.from-y = 120px;
                 Shell.from-size = root.width * 0.62;
