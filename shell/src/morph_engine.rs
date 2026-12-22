@@ -133,7 +133,7 @@ pub fn emotion(name: &str) -> i32 {
 
 // ---- springs -------------------------------------------------------------
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Spring {
     pub x: f32,
     pub v: f32,
@@ -479,8 +479,8 @@ impl Engine {
         let think = i.bot == 2;
         on |= self.orbit.to(dt, if think { 1.0 } else { 0.0 }, 12.0, 1.0, 0.003);
         if think {
-            self.turn = (self.turn + dt * 4.4) % std::f32::consts::TAU;
-            on = true;
+            self.turn = if i.still { 0.6 } else { (self.turn + dt * 4.4) % std::f32::consts::TAU };
+            on |= !i.still;
         } else if self.turn != 0.0 {
             // on to the end of the round, so each eye comes home
             self.turn += dt * 9.0;
@@ -490,7 +490,7 @@ impl Engine {
             on = true;
         }
         // no answer for a while: they wait without moving (and without frames)
-        let hop = i.bot == 4 && self.since < 12.0;
+        let hop = i.bot == 4 && self.since < 12.0 && !i.still;
         on |= hop | self.bounce.to(dt, if hop { 1.0 } else { 0.0 }, 9.0, 1.0, 0.003);
         on |= self.bars.to(dt, if talking { 1.0 } else { 0.0 }, 15.0, 0.72, 0.003);
         if hop || self.bounce.x > 0.0 || (self.bars.x > 0.0 && self.quiet < 1.2) {
@@ -505,15 +505,19 @@ impl Engine {
         if i.clock {
             self.digits.clone_from(&i.time);
         }
-        on |= self.clock.to(dt, if i.clock { 1.0 } else { 0.0 }, 14.0, 0.86, 0.002);
-        on |= self.hud.to(dt, if i.hud.is_some() { 1.0 } else { 0.0 }, 19.0, 0.8, 0.002);
+        // one after the other: the next starts from the eyes
+        let (ck, hd, pk) = (self.clock.x != 0.0, self.hud.x != 0.0, self.peek.x != 0.0);
+        on |= self.clock.to(dt, if i.clock && !hd && !pk { 1.0 } else { 0.0 }, 15.0, 0.9, 0.006);
+        on |= self.hud.to(dt, if i.hud.is_some() && !ck && !pk { 1.0 } else { 0.0 }, 20.0, 0.85, 0.006);
         if let Some(v) = i.hud {
             if self.hud.x < 0.02 {
                 self.hud_v.x = v;
             }
             on |= self.hud_v.to(dt, v, 24.0, 0.8, 0.001);
         }
-        on |= self.peek.to(dt, if i.peek { 1.0 } else { 0.0 }, 15.0, 0.8, 0.002);
+        on |= self.peek.to(dt, if i.peek && !ck && !hd { 1.0 } else { 0.0 }, 16.0, 0.85, 0.006);
+        // the next one's turn has just come
+        on |= (ck || hd || pk) && self.clock.x == 0.0 && self.hud.x == 0.0 && self.peek.x == 0.0;
 
         // --- the small things beside the eyes: gone before a new one comes
         let quiet_home = !i.hide && self.p.x < 0.02 && !i.clock && i.hud.is_none() && !i.peek && !think;
@@ -528,7 +532,7 @@ impl Engine {
             self.dot = want;
         }
         on |= self.dot_s.to(dt, if self.dot == want && want != 0 { 1.0 } else { 0.0 }, 18.0, 0.7, 0.003) || self.dot != want;
-        on && !i.still
+        on
     }
 
     // ---- where things are ------------------------------------------------
@@ -664,21 +668,29 @@ impl Engine {
 
         if p > 0.0 {
             // the real surface covers the pieces at the end
-            if p < 0.999 {
+            if p < 0.95 {
                 let mut l = Layer { col: WHITE, p: Vec::with_capacity(8) };
                 for j in 0..8 {
                     let a = eyes[j / 4].0;
                     // the outer pieces leave first, like a drop that is pulled
-                    let t = smooth(p * 1.26 - (j % 4) as f32 * 0.055 - (j / 4) as f32 * 0.02);
+                    let t = smooth(p * 1.42 - (j % 4) as f32 * 0.055 - (j / 4) as f32 * 0.02);
                     let b = Self::target(j, self.mode, i);
                     let r = mixr(R { x: a.c.0 - a.b.0, y: a.c.1 - a.b.1, w: a.b.0 * 2.0, h: a.b.1 * 2.0, r: a.r, line: 0.0 }, b, t);
                     let mut q = r.piece();
+                    // slimmer on the way: drops, not one big blot. On an icon
+                    // it soaks in, whatever the shape of the icons
+                    let mut z = 1.0 - 0.36 * (std::f32::consts::PI * t).sin().max(0.0);
+                    if self.mode == 1 {
+                        z *= 1.0 - 0.45 * smooth((p - 0.72) / 0.2);
+                    }
+                    q.b = (q.b.0 * z, q.b.1 * z);
+                    q.r *= z;
                     q.rot = a.rot * (1.0 - t);
                     let g = (1.0 - t * 3.5).max(0.0);
                     q.s = [(a.s[0].0, a.s[0].1 * g), (a.s[1].0, a.s[1].1 * g)];
                     q.g = a.g;
                     // they cling to each other while they part
-                    q.k = ew * 0.38 * (std::f32::consts::PI * (t / 0.7).min(1.0)).sin().max(0.0);
+                    q.k = ew * 0.3 * (std::f32::consts::PI * (t / 0.7).min(1.0)).sin().max(0.0);
                     if b.line > 0.0 {
                         // cards open into outlines early: no big white flash
                         let (from, over) = if self.mode == 3 { (0.0, 0.5) } else { (0.7, 0.28) };
@@ -1207,6 +1219,25 @@ mod tests {
         assert!(rest(&mut e, &home()) < 20);
     }
 
+    /// without animation: there at once, then one frame to show it and rest
+    #[test]
+    fn eco() {
+        let mut e = Engine::default();
+        for i in [
+            Input { expr: 4, ..home() },
+            Input { clock: true, ..home() },
+            Input { bot: 2, ..home() },
+            Input { bot: 4, ..home() },
+            Input { mode: 2, open: true, ..home() },
+            home(),
+        ] {
+            let i = Input { still: true, ..i };
+            assert!(e.step(1.0 / 60.0, &i), "the change is drawn");
+            assert!(rest(&mut e, &i) < 5);
+        }
+        assert_eq!((e.p.x, e.clock.x), (0.0, 0.0));
+    }
+
     #[test]
     fn the_finger_s_speed_goes_on() {
         let mut e = Engine::default();
@@ -1281,6 +1312,13 @@ mod tests {
         flows(&mut e, Input { bot: 3, ..home() }, 500, "bars");
         flows(&mut e, Input { bot: 2, ..home() }, 500, "thinking");
         flows(&mut e, home(), 700, "answered");
+        // straight from one to the other
+        flows(&mut e, Input { clock: true, ..home() }, 400, "clock again");
+        flows(&mut e, Input { hud: Some(0.5), ..home() }, 700, "clock to hud");
+        assert!(e.hud.x > 0.9 && e.clock.x == 0.0);
+        flows(&mut e, Input { peek: true, ..home() }, 700, "hud to peek");
+        assert!(e.peek.x > 0.9 && e.hud.x == 0.0);
+        flows(&mut e, home(), 500, "and home");
         e.from_app();
         flows(&mut e, home(), 500, "from an app");
     }
@@ -1292,7 +1330,7 @@ mod tests {
             let mut e = Engine::default();
             let mut last = None;
             // up to where the real surface has taken over
-            for n in 0..392 {
+            for n in 0..379 {
                 let i = Input { mode: m, open: true, drag: Some(n as f32 / 400.0), ..home() };
                 e.step(1.0 / 960.0, &i);
                 let a = area(&e, &i, &mut buf);

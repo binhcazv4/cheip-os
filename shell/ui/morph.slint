@@ -128,6 +128,9 @@ export component MorphHome inherits Rectangle {
     changed clock => { MorphG.clock = root.clock; MorphG.kick(); }
     property <int> bot: MorphG.bot-active ? 1 + MorphG.bot-state : 0;
     changed bot => { MorphG.kick(); }
+    // a message or the volume takes the place of the time
+    property <bool> other: MorphG.peek || MorphG.hud;
+    changed other => { if (root.other) { root.clock = false; clock-timer.running = false; } }
     changed still => { MorphG.still = root.still; MorphG.kick(); }
     property <int> dot: Sys.charging ? 1 : Sys.has-battery && Sys.battery <= 15 ? 2 : Sys.notifications.length > 0 ? 3 : 0;
     changed dot => { MorphG.kick(); }
@@ -205,7 +208,7 @@ export component MorphHome inherits Rectangle {
     }
     // an app was tapped: its window grows over the surface, which goes away
     // unseen; if none comes soon, back to the eyes
-    function launched() { launch-timer.running = false; launch-timer.running = true; }
+    function launched() { launch-timer.running = true; launch-timer.restart(); }
     launch-timer := Timer {
         interval: 900ms; running: false;
         triggered => { self.running = false; if (!Shell.app-open) { root.go-home(); } }
@@ -214,8 +217,7 @@ export component MorphHome inherits Rectangle {
     function react(k: int, d: duration) {
         root.reaction = k;
         root.react-for = d;
-        react-timer.running = false;
-        react-timer.running = true;
+        react-timer.running = true; react-timer.restart();
         root.affection = min(1, root.affection + 0.04);
     }
 
@@ -231,7 +233,7 @@ export component MorphHome inherits Rectangle {
     property <length> rh: (root.height - root.inset) * 0.58;
 
     // the real surface: it appears on the pieces, which are in place by then
-    property <float> real: root.mode == 0 ? 0 : clamp((root.p - 0.55) / 0.4, 0, 1);
+    property <float> real: root.mode == 0 ? 0 : clamp((root.p - 0.72) / 0.23, 0, 1);
     // Drawn once, unseen, soon after the start: every icon and word is then
     // already in the graphics memory when its surface opens for the first time
     property <int> warm: 0;
@@ -363,8 +365,7 @@ export component MorphHome inherits Rectangle {
         if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
         // a tap: the eyes become the time for a moment
         root.clock = true;
-        clock-timer.running = false;
-        clock-timer.running = true;
+        clock-timer.running = true; clock-timer.restart();
     }
     touch := TouchArea {
         pointer-event(ev) => {
@@ -519,9 +520,15 @@ export component MorphHome inherits Rectangle {
             // the volume is PipeWire's own (the same as the hardware keys)
             property <float> v: k == 0 ? Sys.brightness : Sys.output-available ? Sys.output-volume : Sys.volume;
             x: root.pad; y: root.top + 70px + k * 76px; width: parent.fw; height: 60px; border-radius: 30px;
-            background: #1a1a1a;
+            property <length> filled: max(self.height, self.width * self.v);
+            // the rest of the track, from under the round end of the white
             Rectangle {
-                x: 0; width: max(parent.height, parent.width * parent.v); height: parent.height;
+                x: parent.filled - parent.height; width: parent.width - self.x; height: parent.height;
+                border-radius: parent.border-radius; background: #1a1a1a;
+                opacity: clamp((root.real - 0.6) / 0.4, 0, 1);
+            }
+            Rectangle {
+                x: 0; width: parent.filled; height: parent.height;
                 border-radius: parent.border-radius; background: #ffffff;
             }
             Icon {

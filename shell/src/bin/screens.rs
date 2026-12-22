@@ -46,6 +46,15 @@ impl Ctx {
         }
     }
 
+    /// what is on screen gets created when it is first drawn, as on a phone
+    fn draw(&self) {
+        self.window.request_redraw();
+        let mut buf = vec![PremultipliedRgbaColor::default(); (w_px() * h_px()) as usize];
+        self.window.draw_if_needed(|r| {
+            r.render(&mut buf, w_px() as usize);
+        });
+    }
+
     fn shot(&mut self, name: &str) {
         self.window.request_redraw();
         let mut buf = vec![PremultipliedRgbaColor::default(); (w_px() * h_px()) as usize];
@@ -222,15 +231,19 @@ fn main() {
         return;
     }
 
-    // CHEIP_ONLY=morphemo: every expression, one by one (DeskBot's path)
-    if std::env::var("CHEIP_ONLY").map(|v| v == "morphemo").unwrap_or(false) {
+    // CHEIP_ONLY=morphemo, morphemo2: every expression, one by one
+    // (DeskBot's path), in two halves
+    let half = std::env::var("CHEIP_ONLY").unwrap_or_default();
+    if half.starts_with("morphemo") {
         let m = ui.global::<cheip_shell::MorphG>();
         m.set_active(true);
+        ctx.draw();
         ctx.advance(1500);
         shell.invoke_unlock();
         ctx.advance(1200);
         m.set_bot_active(true);
-        for i in 0..cheip_shell::morph_engine::EXPR.len() as i32 {
+        let n = cheip_shell::morph_engine::EXPR.len() as i32;
+        for i in if half == "morphemo" { 0..n / 2 } else { n / 2..n } {
             m.set_emo(i);
             ctx.advance(600);
             ctx.shot(&format!("emo-{i:02}-{}", cheip_shell::morph_engine::EXPR[i as usize].name));
@@ -245,14 +258,21 @@ fn main() {
     }
     // CHEIP_ONLY=morph: MORPH OS, the eyes as the home: expressions, a
     // swipe caught half way, every surface, DeskBot listening
-    if std::env::var("CHEIP_ONLY").map(|v| v == "morph").unwrap_or(false) {
+    // (morphflow, morphflow2: the changes between them, frame by frame)
+    let only = std::env::var("CHEIP_ONLY").unwrap_or_default();
+    if only.starts_with("morph") {
         use slint::platform::{PointerEventButton, WindowEvent};
         let m = ui.global::<cheip_shell::MorphG>();
         m.set_active(true);
+        ctx.draw();
         ctx.advance(1500);
         shell.invoke_unlock();
         ctx.advance(1200);
         ctx.shot("morph-home");
+        ctx.advance(700);
+        ctx.shot("morph-home-later");
+        let sz = ui.window().size().to_logical(ui.window().scale_factor());
+        if only == "morph" {
         for (i, e) in [(1, "happy"), (4, "loving"), (11, "crying"), (15, "thinking"), (23, "dizzy"), (25, "starstruck")] {
             m.set_ping_emo(i);
             m.set_ping(m.get_ping() + 1);
@@ -260,7 +280,6 @@ fn main() {
             ctx.shot(&format!("morph-emo-{e}"));
         }
         ctx.advance(2000);
-        let sz = ui.window().size().to_logical(ui.window().scale_factor());
         let (x, y0) = (sz.width / 2.0, sz.height * 0.75);
         ui.window().dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(x, y0), button: PointerEventButton::Left });
         for k in 1..=8 {
@@ -281,6 +300,8 @@ fn main() {
         }
         m.set_home_req(m.get_home_req() + 1);
         ctx.advance(800);
+        return;
+        }
         // the eyes flow: a few frames of each change
         let mut flow = |ctx: &mut Ctx, name: &str| {
             for k in 0..6 {
@@ -294,6 +315,7 @@ fn main() {
             ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
             ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
         };
+        if only == "morphflow" {
         for s in 1..=4 {
             m.set_want(s);
             flow(&mut ctx, ["", "apps", "controls", "recents", "notifications"][s as usize]);
@@ -312,6 +334,8 @@ fn main() {
             println!("peek: {}", cheip_shell::ctl_morph::peek(&ui, &n));
             flow(&mut ctx, "message");
             ctx.advance(5000);
+        }
+        return;
         }
         // an app opens from the apps, closes into the eyes
         m.set_want(1);
