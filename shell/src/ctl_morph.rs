@@ -93,6 +93,49 @@ fn apply(ui: &AppWindow, line: &str) {
     }
 }
 
+/// The computer's desktop notifications (DeskBot's PC link on the phone
+/// writes "NOTE<TAB>app<TAB>summary<TAB>body" lines here): each becomes a
+/// notification, so the eyes react and it waits in the notifications surface
+#[cfg(not(target_arch = "wasm32"))]
+const NOTE_SOCK: &str = "/run/cheip-pcnote.sock";
+
+#[cfg(not(target_arch = "wasm32"))]
+fn serve_notes(ui: slint::Weak<AppWindow>) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    let _ = std::fs::remove_file(NOTE_SOCK);
+    let Ok(l) = UnixListener::bind(NOTE_SOCK) else { return };
+    let _ = std::fs::set_permissions(NOTE_SOCK, std::fs::Permissions::from_mode(0o600));
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let ui = ui.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(c).lines().map_while(Result::ok) {
+                    let mut f = line.split('\t');
+                    if f.next() != Some("NOTE") {
+                        continue;
+                    }
+                    let (app, sum, body) = (f.next().unwrap_or("").to_string(), f.next().unwrap_or("").to_string(), f.next().unwrap_or("").to_string());
+                    let u = ui.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let (Some(ui), Some(st)) = (u.upgrade(), crate::controller::shared()) else { return };
+                        let Ok(mut st) = st.try_borrow_mut() else { return };
+                        let chat = ["telegram", "discord", "yapfast", "messenger", "zalo", "signal", "slack", "whatsapp"]
+                            .iter().any(|c| app.to_lowercase().contains(c));
+                        let title = if app.is_empty() { "PC".to_string() } else { format!("PC · {app}") };
+                        let text = match (sum.is_empty(), body.is_empty()) {
+                            (false, false) => format!("{sum}: {body}"),
+                            (false, true) => sum,
+                            _ => body,
+                        };
+                        crate::controller::post(&ui, &mut st, if chat { "pc-chat" } else { "pc" }, &title, &text, crate::feedback::Sound::Notification);
+                    });
+                }
+            });
+        }
+    });
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn serve(ui: slint::Weak<AppWindow>) {
     use std::os::unix::fs::PermissionsExt;
@@ -197,6 +240,8 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
         }
     });
     serve(ui.as_weak());
+    #[cfg(not(target_arch = "wasm32"))]
+    serve_notes(ui.as_weak());
 
     // system events become short expressions; a cheap look every 3 s,
     // nothing at all with the screen off
@@ -215,7 +260,7 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
         let notifs = slint::Model::row_count(&sys.get_notifications());
         if notifs > s.notifs {
             let n = slint::Model::row_data(&sys.get_notifications(), 0);
-            let chat = n.is_some_and(|n| matches!(n.app_id.as_str(), "messages" | "novagram" | "mail" | "phone"));
+            let chat = n.is_some_and(|n| matches!(n.app_id.as_str(), "messages" | "novagram" | "mail" | "phone" | "pc-chat"));
             react = Some(if chat { 4 } else { 8 });
         }
         s.notifs = notifs;
