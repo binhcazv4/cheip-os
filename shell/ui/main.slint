@@ -244,7 +244,7 @@ export component AppWindow inherits Window {
         // fps a 300 ms move showed six or seven frames and read as a jump.
         // Closing eases in and out (it starts from rest when the back key
         // or the home button closes it), opening decelerates
-        animate t { duration: Theme.lite ? 260ms : (Shell.app-open ? 430ms : 380ms); easing: Shell.app-open ? cubic-bezier(0.05, 0.7, 0.1, 1.0) : cubic-bezier(0.3, 0.0, 0.0, 1.0); }
+        animate t { duration: Theme.lite ? 260ms : (Shell.app-open ? 430ms : 380ms); easing: MorphG.active ? cubic-bezier(0.4, 0.0, 0.15, 1.0) : Shell.app-open ? cubic-bezier(0.05, 0.7, 0.1, 1.0) : cubic-bezier(0.3, 0.0, 0.0, 1.0); }
         // Closing gesture: follows the finger 1:1, and on release everything
         // (size and height) glides from where the finger left it: no jump
         property <float> dp: root.drag-p;

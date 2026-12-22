@@ -191,7 +191,7 @@ export component MorphHome inherits Rectangle {
     property <int> mode <=> MorphG.surface;
     property <float> p <=> MorphG.p;
     property <bool> dragging <=> MorphG.dragging;
-    changed mode => { if (root.mode == 0) { root.apps-scroll = 0px; } MorphG.trace("mode " + root.mode + " p " + root.p); }
+    changed mode => { if (root.mode == 0) { root.apps-scroll = 0px; root.cards-x = 0px; } MorphG.trace("mode " + root.mode + " p " + root.p); }
     changed home-req => { MorphG.trace("home-req"); root.con-leave(); root.go-home(); }
     property <int> home-req: MorphG.home-req;
     property <int> want: MorphG.want;
@@ -289,6 +289,9 @@ export component MorphHome inherits Rectangle {
         interval: root.warm == 0 ? 2.5s : 60ms; running: false;
         triggered => { root.warm += 1; if (root.warm > 6) { root.warm = -1; self.running = false; } }
     }
+    // while a surface comes or goes its words and icons are one picture: drawn
+    // once, then only faded and slid. Standing still it is drawn as it is
+    property <bool> moving: root.p > 0 && root.p < 1;
     pure function shows(m: int) -> bool { return (root.mode == m && root.real > 0) || root.warm == m; }
     pure function alpha(m: int) -> float { return root.mode == m ? root.real : 0.004; }
 
@@ -302,24 +305,36 @@ export component MorphHome inherits Rectangle {
     property <bool> opened-at-start: false;
     // the apps scroll by the same gesture, with a little momentum
     property <length> apps-view: root.height - root.inset - root.top - 40px;
-    property <length> apps-max: max(0px, ceil(Shell.apps.length / 4) * 100px + 140px - root.apps-view);
+    property <int> apps-cols: root.width > root.height ? 2 : 1;
+    property <length> apps-max: max(0px, ceil(Shell.apps.length / root.apps-cols) * 64px + 90px - root.apps-view);
+    property <length> notes-max: max(0px, Sys.notifications.length * 92px - (root.height - root.inset - root.top - 160px));
+    // what the shared gesture scrolls: the apps or the notifications
+    property <length> list-max: root.mode == 4 ? root.notes-max : root.apps-max;
+    // the recent apps, side by side
+    property <length> card: root.rw + 18px;
+    property <length> cards-x: 0px;
+    property <bool> carding: false;
+    property <length> last-x: 0px;
+    animate cards-x { duration: root.carding || root.still ? 0ms : 380ms; easing: cubic-bezier(0.2, 0.6, 0.2, 1); }
     property <length> apps-scroll: 0px;
     property <bool> scrolling: false;
     property <length> scroll-start: 0px;
     property <length> last-y: 0px;
     property <duration> last-t: 0ms;
     property <float> vel: 0;
-    changed apps-scroll => { MorphG.scroll = root.apps-scroll / 1px; }
+    changed apps-scroll => { MorphG.scroll = root.mode == 1 ? root.apps-scroll / 1px : 0; }
     property <float> p-start: 0;
     // a small tap under the finger where letting go changes its meaning
     property <bool> past: false;
     animate apps-scroll { duration: root.scrolling || root.still ? 0ms : 420ms; easing: cubic-bezier(0.1, 0.7, 0.2, 1); }
     function g-down(x: length, y: length) {
         root.scrolling = false;
-        root.scroll-start = root.apps-scroll;
+        root.carding = false;
+        root.last-x = x;
         root.last-y = y;
         root.last-t = animation-tick();
         root.vel = 0;
+        root.scroll-start = root.mode == 3 ? root.cards-x : root.apps-scroll;
         root.sx = x;
         root.sy = y;
         root.decided = false;
@@ -334,9 +349,15 @@ export component MorphHome inherits Rectangle {
     }
     function g-up() {
         hold.running = false;
+        if (root.carding) {
+            // on to the next card with a flick, else the nearest
+            root.carding = false;
+            root.cards-x = clamp(round((root.cards-x + root.vel * 180px) / root.card) * root.card, 0px, (Shell.recents.length - 1) * root.card);
+            return;
+        }
         if (root.scrolling) {
             root.scrolling = false;
-            root.apps-scroll = clamp(root.apps-scroll + root.vel * 240px, 0px, root.apps-max);
+            root.apps-scroll = clamp(root.apps-scroll + root.vel * 240px, 0px, root.list-max);
             return;
         }
         if (root.holding) {
@@ -353,8 +374,16 @@ export component MorphHome inherits Rectangle {
         if (root.holding || root.mode >= 5) { return; }
         let dx = x - root.sx;
         let dy = y - root.sy;
+        if (root.carding) {
+            root.cards-x = clamp(root.scroll-start - dx, 0px, (Shell.recents.length - 1) * root.card);
+            let t = animation-tick();
+            if (t > root.last-t) { root.vel = (root.last-x - x) / 1px / ((t - root.last-t) / 1ms); }
+            root.last-x = x;
+            root.last-t = t;
+            return;
+        }
         if (root.scrolling) {
-            root.apps-scroll = clamp(root.scroll-start - dy, 0px, root.apps-max);
+            root.apps-scroll = clamp(root.scroll-start - dy, 0px, root.list-max);
             let t = animation-tick();
             if (t > root.last-t) { root.vel = (root.last-y - y) / 1px / ((t - root.last-t) / 1ms); }
             root.last-y = y;
@@ -365,11 +394,22 @@ export component MorphHome inherits Rectangle {
             root.decided = true;
             hold.running = false;
             let vertical = abs(dy) > abs(dx);
-            // the open apps: a drag scrolls, except a pull down from the top
-            if (root.mode == 1 && root.p > 0.5 && vertical && root.apps-max > 0px && !(dy > 0 && root.apps-scroll <= 0px)) {
+            // a list scrolls; the way back out is the way it came in: the apps
+            // go down again from their top (or the empty space above them),
+            // the notifications up from their end, the cards right from the first
+            if (root.p > 0.5 && vertical && root.list-max > 0px
+                && ((root.mode == 1 && !(dy > 0 && (root.apps-scroll <= 0px || root.sy < root.top + 30px)))
+                    || (root.mode == 4 && !(dy < 0 && root.apps-scroll >= root.list-max - 1px)))) {
                 root.scrolling = true;
                 root.scroll-start = root.apps-scroll;
                 root.last-y = y;
+                root.last-t = animation-tick();
+                return;
+            }
+            if (root.p > 0.5 && root.mode == 3 && !vertical && Shell.recents.length > 1 && !(dx > 0 && root.cards-x <= 0px)) {
+                root.carding = true;
+                root.scroll-start = root.cards-x;
+                root.last-x = x;
                 root.last-t = animation-tick();
                 return;
             }
@@ -490,14 +530,14 @@ export component MorphHome inherits Rectangle {
     }
     // a command still runs after its panel was put away
     if MorphG.con == 0 && MorphG.con-last == 2 && MorphG.con-state == "run" && root.mode == 0 && !root.clock && !root.call: Rectangle {
-        x: (root.width - self.width) / 2; y: root.cy + root.eh + 178px; width: 210px; height: 44px; border-radius: 22px;
+        x: (root.width - self.width) / 2; y: root.cy + root.eh + 206px; width: 210px; height: 44px; border-radius: 22px;
         border-color: #ffffff; border-width: 1.5px;
         Text { text: "Lệnh đang chạy · xem"; color: #ffffff; font-family: Theme.body; font-size: 14px; }
         TouchArea { clicked => { MorphG.con = 2; } }
     }
     // Claude Code on the computer: who works or waits, and a dot for each
     if MorphG.bot-active && root.mode == 0 && MorphG.claude.length > 0 && !root.clock && !MorphG.peek && !root.call: Rectangle {
-        y: root.cy + root.eh + 104px; width: root.width; height: 72px;
+        y: root.cy + root.eh + 132px; width: root.width; height: 72px;
         Text {
             x: root.pad; y: 6px; width: root.width - 2 * root.pad; horizontal-alignment: center; overflow: elide;
             text: MorphG.claude-line != "" ? MorphG.claude-line : "Claude đã xong";
@@ -539,15 +579,18 @@ export component MorphHome inherits Rectangle {
         interactive: false;
         viewport-y: -root.apps-scroll;
         y: root.top + 40px; height: root.height - root.inset - root.top - 40px; width: root.width;
-        opacity: root.alpha(1);
-        content-height: ceil(Shell.apps.length / 4) * 100px + 140px;
-        property <length> cw: (root.width - 2 * root.pad) / 4;
+        opacity: root.alpha(1); cache-rendering-hint: root.moving && root.mode == 1;
+        content-height: ceil(Shell.apps.length / root.apps-cols) * 64px + 90px;
+        property <length> cw: (root.width - 2 * root.pad) / root.apps-cols;
         for a[i] in Shell.apps: Rectangle {
-            x: root.pad + mod(i, 4) * parent.cw; width: parent.cw; height: 96px;
-            // the first eight sit on the pieces; the others follow them up
-            y: 24px + floor(i / 4) * 100px + (i < 8 ? 0px : (1 - root.real) * 30px);
+            x: root.pad + mod(i, root.apps-cols) * parent.cw; width: parent.cw; height: 64px;
+            y: 24px + floor(i / root.apps-cols) * 64px;
+            Rectangle {
+                x: -10px; y: 2px; width: parent.width + (root.apps-cols == 1 ? 20px : 0px); height: 60px; border-radius: 20px;
+                background: cell.pressed && !root.decided ? #1a1a1a : #1a1a1a00;
+            }
             ic := AppIcon {
-                x: (parent.width - 60px) / 2; y: 0; size: 60px; app: a;
+                x: 0; y: 10px; size: 44px; app: a;
                 interactive: false;
                 pressed: cell.pressed && !root.decided;
             }
@@ -561,13 +604,13 @@ export component MorphHome inherits Rectangle {
                 clicked => {
                     if (root.decided) { return; }
                     if (a.name == "DeskBot" || a.id == "deskbot" || a.id == "linux.org.cheip.DeskBot") { MorphG.open-deskbot(); root.go-home(); return; }
-                    Shell.open-app(a.id, ic.absolute-position.x, ic.absolute-position.y, 60px);
+                    Shell.open-app(a.id, ic.absolute-position.x, ic.absolute-position.y, 44px);
                     root.launched();
                 }
             }
             Text {
-                y: 66px; width: parent.width; horizontal-alignment: center; overflow: elide;
-                text: a.name; color: #b0b0b0; font-family: Theme.body; font-size: 12px;
+                x: 62px; width: parent.width - 70px; height: parent.height; vertical-alignment: center; overflow: elide;
+                text: a.name; color: #ffffff; font-family: Theme.body; font-size: 17px;
             }
         }
     }
@@ -587,7 +630,7 @@ export component MorphHome inherits Rectangle {
             clicked => { root.g-click(); }
         }
         height: root.height - root.inset;
-        opacity: root.alpha(2);
+        opacity: root.alpha(2); cache-rendering-hint: root.moving && root.mode == 2;
         property <length> fw: root.width - 2 * root.pad;
         // a phone on its side: the sliders and options left, the toggles
         // right (the same numbers as Engine::target)
@@ -613,7 +656,6 @@ export component MorphHome inherits Rectangle {
             Rectangle {
                 x: parent.filled - parent.height; width: parent.width - self.x; height: parent.height;
                 border-radius: parent.border-radius; background: #1a1a1a;
-                opacity: clamp((root.real - 0.6) / 0.4, 0, 1);
             }
             Rectangle {
                 x: 0; width: parent.filled; height: parent.height;
@@ -629,8 +671,26 @@ export component MorphHome inherits Rectangle {
                     else if (Sys.output-available) { Sys.output-volume = v; Shell.output-set(v); }
                     else { Sys.volume = v; Sys.volume-changed(v); }
                 }
-                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); } }
-                moved => { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); }
+                // pulled by its end, to the right, or tapped: the level. To the
+                // left from anywhere else: the way out of the controls
+                property <int> does: 0;
+                property <length> ox: self.absolute-position.x - root.absolute-position.x;
+                property <length> oy: self.absolute-position.y - root.absolute-position.y;
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        self.does = abs(self.mouse-x - parent.filled + 24px) < 52px ? 1 : 0;
+                        root.g-down(self.mouse-x + self.ox, self.mouse-y + self.oy);
+                    }
+                    if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                        if (self.does == 0 && ev.kind == PointerEventKind.up) { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); }
+                        root.g-up();
+                    }
+                }
+                moved => {
+                    if (self.does == 0 && abs(self.mouse-x - self.pressed-x) > 10px) { self.does = self.mouse-x < self.pressed-x ? 2 : 1; }
+                    if (self.does == 1) { self.set(clamp(self.mouse-x / self.width, 0.02, 1)); }
+                    else if (self.does == 2) { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
+                }
             }
         }
         // the quick toggles, round: white when on
@@ -640,7 +700,7 @@ export component MorphHome inherits Rectangle {
             width: parent.tw; height: 72px; border-radius: 36px;
             background: t.on ? #ffffff : #000000;
             border-color: #ffffff; border-width: t.on ? 0px : 1.5px;
-            animate background { duration: root.still ? 0ms : 160ms; }
+            animate background { duration: root.still ? 0ms : 200ms; easing: ease-in-out; }
             Icon { x: 16px; size: 22px; d: t.glyph; tint: t.on ? #000000 : #ffffff; }
             Text {
                 x: 46px; width: parent.width - 54px; overflow: elide; vertical-alignment: center;
@@ -671,7 +731,13 @@ export component MorphHome inherits Rectangle {
                 text: o.label; color: o.on ? #000000 : #ffffff; font-family: Theme.body; font-size: 14px;
             }
             TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                    if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+                }
+                moved => { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
                 clicked => {
+                    if (root.decided) { return; }
                     if (j == 0) { MorphG.set-eco(!MorphG.eco); }
                     else if (j == 1) { MorphG.open-deskbot(); root.go-home(); }
                     else if (j == 2) { if (MorphG.claude.length > 0) { MorphG.con = 3; } else { root.go-home(); if (!MorphG.bot-active) { MorphG.open-deskbot(); } } }
@@ -695,7 +761,7 @@ export component MorphHome inherits Rectangle {
             moved => { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
             clicked => { root.g-click(); }
         }
-        opacity: root.alpha(3);
+        opacity: root.alpha(3); cache-rendering-hint: root.moving && root.mode == 3;
         if Shell.recents.length == 0: Text {
             y: root.top + 70px; height: root.rh; width: root.width;
             horizontal-alignment: center; vertical-alignment: center;
@@ -704,14 +770,15 @@ export component MorphHome inherits Rectangle {
         Flickable {
             y: root.top + 50px; height: root.rh + 90px; width: root.width;
             content-width: max(root.width, Shell.recents.length * (root.rw + 18px) + (root.width - root.rw) - 18px);
-            interactive: self.content-width > self.width;
+            interactive: false;
+            viewport-x: -root.cards-x;
             for r[i] in Shell.recents: Rectangle {
                 property <length> lift: 0px;
                 x: (root.width - root.rw) / 2 + i * (root.rw + 18px);
                 y: 20px + min(0px, self.lift);
                 width: root.rw; height: root.rh;
                 opacity: 1 + min(0px, self.lift) / 300px;
-                animate y { duration: cd.pressed || root.still ? 0ms : 260ms; easing: ease-out; }
+                animate y { duration: cd.pressed || root.still ? 0ms : 300ms; easing: ease-in-out; }
                 border-radius: 28px; clip: true;
                 background: #000000; border-color: #ffffff; border-width: 2px;
                 if r.has-shot: Image {
@@ -755,7 +822,13 @@ export component MorphHome inherits Rectangle {
             x: (root.width - 140px) / 2; y: root.height - root.inset - 76px; width: 140px; height: 44px; border-radius: 22px;
             border-color: #ffffff; border-width: 1.5px;
             Text { text: @tr("Close all"); color: #ffffff; font-family: Theme.body; font-size: 14px; }
-            TouchArea { clicked => { Shell.close-all(); root.react(31, 900ms); root.go-home(); } }
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                    if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+                }
+                moved => { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                clicked => { if (root.decided) { return; } Shell.close-all(); root.react(31, 900ms); root.go-home(); } }
         }
     }
 
@@ -773,7 +846,7 @@ export component MorphHome inherits Rectangle {
             moved => { root.g-move(self.mouse-x + self.ox, self.mouse-y + self.oy); }
             clicked => { root.g-click(); }
         }
-        opacity: root.alpha(4);
+        opacity: root.alpha(4); cache-rendering-hint: root.moving && root.mode == 4;
         if Sys.notifications.length == 0: Text {
             y: root.top + 70px; height: 80px; width: root.width;
             horizontal-alignment: center; vertical-alignment: center;
@@ -782,13 +855,14 @@ export component MorphHome inherits Rectangle {
         Flickable {
             y: root.top + 70px; height: root.height - root.inset - root.top - 160px; width: root.width;
             content-height: Sys.notifications.length * 92px;
-            interactive: self.content-height > self.height;
+            interactive: false;
+            viewport-y: root.mode == 4 ? -root.apps-scroll : 0px;
             for n[i] in Sys.notifications: Rectangle {
                 property <length> dx: 0px;
                 x: root.pad + self.dx; y: i * 92px; width: root.width - 2 * root.pad; height: 80px;
                 border-radius: 40px; background: #ffffff;
                 opacity: 1 - abs(self.dx) / 300px;
-                animate x { duration: nt.pressed || root.still ? 0ms : 240ms; easing: ease-out; }
+                animate x { duration: nt.pressed || root.still ? 0ms : 300ms; easing: ease-in-out; }
                 Icon { x: 22px; size: 24px; d: n.glyph; tint: #000000; }
                 Text {
                     x: 60px; y: 14px; width: parent.width - 120px; overflow: elide;
@@ -830,7 +904,13 @@ export component MorphHome inherits Rectangle {
             x: (root.width - 140px) / 2; y: root.height - root.inset - 76px; width: 140px; height: 44px; border-radius: 22px;
             border-color: #ffffff; border-width: 1.5px;
             Text { text: @tr("Clear all"); color: #ffffff; font-family: Theme.body; font-size: 14px; }
-            TouchArea { clicked => { Shell.clear-notifications(); root.react(31, 900ms); root.go-home(); } }
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) { root.g-down(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                    if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) { root.g-up(); }
+                }
+                moved => { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
+                clicked => { if (root.decided) { return; } Shell.clear-notifications(); root.react(31, 900ms); root.go-home(); } }
         }
     }
 

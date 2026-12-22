@@ -22,7 +22,7 @@ const ZED: u8 = 43;
 const SPARKLE: u8 = 15;
 /// widths of the digits, their height = 1
 const ADV: [f32; 10] = [0.871, 0.563, 0.755, 0.757, 0.812, 0.781, 0.788, 0.693, 0.789, 0.788];
-const MAXP: usize = 12;
+const MAXP: usize = 16;
 
 // ---- expressions -------------------------------------------------------
 
@@ -137,15 +137,50 @@ pub fn emotion(name: &str) -> i32 {
 pub struct Spring {
     pub x: f32,
     pub v: f32,
+    a: f32,
+    // an eased move under way: from (place, speed, acceleration), to, time, length
+    plan: Option<([f32; 3], f32, f32, f32)>,
 }
 
 impl Spring {
     pub fn at(x: f32) -> Self {
-        Spring { x, v: 0.0 }
+        Spring { x, ..Spring::default() }
+    }
+    /// Eases in and out: speeds up gently, slows down gently, in `len`
+    /// seconds. What already moves (a finger let go, a change half way) goes
+    /// on at its speed. True while it moves
+    fn ease(&mut self, dt: f32, to: f32, len: f32) -> bool {
+        if self.plan.is_none_or(|p| p.1 != to) {
+            if self.x == to && self.v == 0.0 {
+                self.a = 0.0;
+                self.plan = None;
+                return false;
+            }
+            let d = to - self.x;
+            // so fast already that it would shoot past: shorter
+            let most = if self.v * d > 0.0 { (2.0 * d / self.v).max(0.1) } else { len };
+            self.plan = Some(([self.x, self.v, if most < len { 0.0 } else { self.a }], to, 0.0, len.min(most)));
+        }
+        let Some((f, _, t, l)) = &mut self.plan else { return false };
+        *t += dt;
+        let s = *t / *l;
+        if s >= 1.0 {
+            *self = Spring::at(to);
+            return true;
+        }
+        // the smoothest way between the two (least jerk): a quintic
+        let (d, v, a) = (to - f[0], f[1] * *l, f[2] * *l * *l);
+        let c = [v, a / 2.0, 10.0 * d - 6.0 * v - 1.5 * a, -15.0 * d + 8.0 * v + 1.5 * a, 6.0 * d - 3.0 * v - 0.5 * a];
+        self.x = f[0] + s * (c[0] + s * (c[1] + s * (c[2] + s * (c[3] + s * c[4]))));
+        self.v = (c[0] + s * (2.0 * c[1] + s * (3.0 * c[2] + s * (4.0 * c[3] + s * 5.0 * c[4])))) / *l;
+        self.a = (2.0 * c[1] + s * (6.0 * c[2] + s * (12.0 * c[3] + s * 20.0 * c[4]))) / (*l * *l);
+        true
     }
     /// w: speed (1/s), z: 1 = no overshoot. The exact solution, so a slow
     /// frame lands where two quick ones would. True while it moves
     fn to(&mut self, dt: f32, to: f32, w: f32, z: f32, eps: f32) -> bool {
+        self.plan = None;
+        self.a = 0.0;
         let d = self.x - to;
         if d.abs() < eps && self.v.abs() < eps * w {
             let was = d != 0.0 || self.v != 0.0;
@@ -171,6 +206,11 @@ impl Spring {
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+/// leaves with the finger (what moves it eases by itself), arrives gently
+fn lands(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * (1.0 + t * (1.0 - t))
 }
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -236,6 +276,8 @@ pub struct Piece {
     pub g: (f32, f32),
     /// how much it flows into the pieces before it, pixels
     pub k: f32,
+    /// its skin ripples: the third and fourth way a drop swings, pixels
+    pub wave: f32,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -275,6 +317,11 @@ struct Eye {
 
 pub struct Engine {
     eyes: [Eye; 2],
+    // the skin of the drops swings after every push, and comes to rest
+    skin: Spring,
+    // where the eyes were looking a moment ago: they drag a tail behind
+    trail: [Spring; 2],
+    was_expr: i32,
     look: [Spring; 2],
     beat: Spring,
     /// 0 = the eyes, 1 = the surface
@@ -315,6 +362,9 @@ impl Default for Engine {
     fn default() -> Self {
         let eye = || Eye { o: Spring::at(1.0), s: Spring::at(1.0), y: Spring::default(), t: Spring::default(), sh: [Spring::default(); SHAPES + 1] };
         Engine {
+            skin: Spring::default(),
+            trail: Default::default(),
+            was_expr: 0,
             eyes: [eye(), eye()],
             look: Default::default(),
             beat: Default::default(),
@@ -397,13 +447,14 @@ impl Engine {
             } else {
                 self.p.v = 0.0;
             }
-            self.p.x = d;
+            self.p = Spring { x: d, v: self.p.v, ..Spring::default() };
             self.last_drag = Some(d);
             on = true;
         } else {
             self.last_drag = None;
             let to = if i.open && i.mode != 0 { 1.0 } else { 0.0 };
-            on |= self.p.to(dt, to, if to > 0.5 { 17.0 } else { 19.0 }, 0.96, 0.0015);
+            let was = self.p.x;
+            on |= self.p.ease(dt, to, if to > 0.5 { 0.54 } else { 0.48 });
             if self.p.x >= 1.0 && to > 0.5 {
                 self.p = Spring::at(1.0);
             }
@@ -411,6 +462,11 @@ impl Engine {
                 // the pieces land as eyes: what is left of the speed bounces them
                 let v = self.p.v;
                 self.p = Spring::default();
+                if was > 0.0 && !i.still {
+                    // the drops fall together: a splash
+                    self.skin.v -= 13.0;
+                    on = true;
+                }
                 if v < -0.2 && !i.still {
                     for e in &mut self.eyes {
                         e.s.v += (-v * 0.45).min(2.6);
@@ -447,36 +503,58 @@ impl Engine {
         let loud = if talking { self.level.sqrt() } else { 0.0 };
         for (n, e) in self.eyes.iter_mut().enumerate() {
             let talk = if talking { 0.9 + 0.3 * loud } else { 1.0 };
-            let (w, z) = if talking { (34.0, 0.8) } else { (20.0, 0.72) };
-            on |= e.o.to(dt, x.o[n] * talk, w, z, 0.002);
-            on |= e.s.to(dt, x.s[n] * (1.0 + 0.08 * loud), 18.0, 0.6, 0.002);
-            on |= e.y.to(dt, x.y[n], 18.0, 0.68, 0.001);
-            on |= e.t.to(dt, x.t[n], 18.0, 0.7, 0.05);
+            if talking {
+                on |= e.o.to(dt, x.o[n] * talk, 34.0, 0.8, 0.002);
+                on |= e.s.to(dt, x.s[n] * (1.0 + 0.08 * loud), 18.0, 0.9, 0.002);
+            } else {
+                on |= e.o.ease(dt, x.o[n], 0.34);
+                on |= e.s.ease(dt, x.s[n], 0.36);
+            }
+            on |= e.y.ease(dt, x.y[n], 0.36);
+            on |= e.t.ease(dt, x.t[n], 0.36);
             for (c, s) in e.sh.iter_mut().enumerate() {
                 let to = if c != 0 && c == x.sh[n] as usize { 1.0 } else { 0.0 };
                 if s.x != to || s.v != 0.0 {
-                    on |= s.to(dt, to, 21.0, 1.0, 0.003);
+                    on |= s.ease(dt, to, 0.36);
                 }
             }
         }
         let lk = [x.look[0] + i.look.0, x.look[1] + i.look.1];
         for n in 0..2 {
-            on |= self.look[n].to(dt, lk[n], 20.0, 0.82, 0.05);
+            on |= self.look[n].ease(dt, lk[n], 0.30);
         }
+        for n in 0..2 {
+            on |= self.trail[n].to(dt, self.look[n].x, 11.0, 1.0, 0.05);
+        }
+        if self.was_expr != i.expr {
+            self.was_expr = i.expr;
+            self.skin.v += 9.0;
+        }
+        if i.still {
+            self.skin = Spring::default();
+        }
+        // (a push while it still swings adds up, but not without end)
+        self.skin.v = self.skin.v.clamp(-16.0, 16.0);
+        let swings = self.skin.to(dt, 0.0, 15.0, 0.25, 0.03);
+        // (nobody sees it under a surface: no frames for it)
+        on |= swings && self.p.x < 0.5;
         on |= self.beat.to(dt, i.beat, 19.0, 0.62, 0.004);
         if self.blink < 1.0 {
             let was = self.blink;
             self.blink = (self.blink + dt / BLINK_S).min(1.0);
             // while the eyes are shut they may move over unseen
+            if was < 0.5 && self.blink >= 0.5 {
+                self.skin.v += 3.5;
+            }
             if was < 0.5 && self.blink >= 0.5 && self.blinks % 9 == 0 {
                 let k = (self.blinks / 9) as f32;
                 self.drift = ((k * 2.4).sin() * 5.0, (k * 1.7).cos() * 5.0 - 5.0);
             }
             on = true;
         }
-        on |= self.wake.to(dt, 1.0, 13.0, 0.62, 0.003);
+        on |= self.wake.ease(dt, 1.0, 0.5);
         on |= self.vis.to(dt, if i.hide { 0.0 } else { 1.0 }, 26.0, 1.0, 0.003);
-        on |= self.merge.to(dt, 0.0, 14.0, 0.74, 0.003);
+        on |= self.merge.ease(dt, 0.0, 0.46);
 
         // --- DeskBot: thinking eyes circle each other, connecting ones hop
         let think = i.bot == 2;
@@ -510,15 +588,15 @@ impl Engine {
         }
         // one after the other: the next starts from the eyes
         let (ck, hd, pk) = (self.clock.x != 0.0, self.hud.x != 0.0, self.peek.x != 0.0);
-        on |= self.clock.to(dt, if i.clock && !hd && !pk { 1.0 } else { 0.0 }, 15.0, 0.9, 0.006);
-        on |= self.hud.to(dt, if i.hud.is_some() && !ck && !pk { 1.0 } else { 0.0 }, 20.0, 0.85, 0.006);
+        on |= self.clock.ease(dt, if i.clock && !hd && !pk { 1.0 } else { 0.0 }, 0.46);
+        on |= self.hud.ease(dt, if i.hud.is_some() && !ck && !pk { 1.0 } else { 0.0 }, 0.32);
         if let Some(v) = i.hud {
             if self.hud.x < 0.02 {
                 self.hud_v.x = v;
             }
             on |= self.hud_v.to(dt, v, 24.0, 0.8, 0.001);
         }
-        on |= self.peek.to(dt, if i.peek && !ck && !hd { 1.0 } else { 0.0 }, 16.0, 0.85, 0.006);
+        on |= self.peek.ease(dt, if i.peek && !ck && !hd { 1.0 } else { 0.0 }, 0.44);
         // the next one's turn has just come
         on |= (ck || hd || pk) && self.clock.x == 0.0 && self.hud.x == 0.0 && self.peek.x == 0.0;
 
@@ -566,6 +644,14 @@ impl Engine {
         let depth = 1.0 + side * (self.look[0].x / 24.0).clamp(-1.0, 1.0) * 0.07;
         w *= depth * self.vis.x;
         h *= depth * self.vis.x;
+        // the volume stays: shut it spreads, moving it stretches the way it goes
+        w *= 1.0 + 0.16 * (1.0 - lid);
+        let (vx, vy) = ((self.look[0].v.abs() * 0.0011).min(0.2), (self.look[1].v.abs() * 0.0011).min(0.2));
+        w *= (1.0 + vx) / (1.0 + vy);
+        h *= (1.0 + vy) / (1.0 + vx);
+        let swell = self.skin.x * 0.085 * side;
+        w *= 1.0 + swell;
+        h /= 1.0 + swell;
         // over the sound bars the eyes grow upwards only
         y -= (y + h / 2.0 - Self::cy(i) - eh / 2.0).max(0.0) * self.bars.x.clamp(0.0, 1.0);
         let mut r = w.min(h) * 0.34;
@@ -609,11 +695,18 @@ impl Engine {
         }
         best[0].1 -= best[2].1;
         best[1].1 -= best[2].1;
+        // half way between two shapes it is a drop: lower and wider
+        let own = (1.0 - best[0].1 - best[1].1).max(0.0);
+        let q = 1.0 - own * own - best[0].1 * best[0].1 - best[1].1 * best[1].1;
+        let (fw, fh) = (1.0 + 0.22 * q, 1.0 - 0.3 * q);
+        p.b = (p.b.0 * fw, p.b.1 * fh);
+        p.r = (p.r * (1.0 + 0.8 * q)).min(p.b.0).min(p.b.1);
         let k = (1.0 - o) * (1.0 - m.clamp(0.0, 1.0));
         p.s = [(best[0].0, best[0].1 * k), (best[1].0, best[1].1 * k)];
         let g = (ew * s * depth * self.vis.x / 2.0).max(0.1);
         // a blink closes a drawn eye too; a wide open one stays round
-        p.g = (g, (g * lid * mix(1.0, e.o.x, 0.4)).max(4.0));
+        p.g = (g * fw, (g * lid * mix(1.0, e.o.x, 0.4) * fh).max(4.0));
+        p.wave = self.skin.x * ew * 0.014 * self.vis.x * lid;
         // close together they touch like drops
         p.k = ew * 0.42 * (o * 0.8 + 4.0 * m * (1.0 - m)).clamp(0.0, 1.0);
         (p, lid)
@@ -629,10 +722,11 @@ impl Engine {
         let wrap = |n: usize| if n == 0 { 0 } else { j % n };
         match m {
             1 => {
-                let cw = fw / 4.0;
-                let first = (i.scroll / 100.0).ceil().max(0.0);
+                // a list: the icons of the first eight rows in sight
+                let n = if i.w > i.h { 2 } else { 1 };
+                let first = (i.scroll / 64.0).ceil().max(0.0);
                 let k = if i.apps == 0 { j } else { wrap(i.apps.min(8)) };
-                R { x: PAD + (k % 4) as f32 * cw + (cw - 60.0) / 2.0, y: TOP + 64.0 + ((k / 4) as f32 + first) * 100.0 - i.scroll, w: 60.0, h: 60.0, r: 20.0, line: 0.0 }
+                R { x: PAD + (k % n) as f32 * fw / n as f32, y: TOP + 74.0 + ((k / n) as f32 + first) * 64.0 - i.scroll, w: 44.0, h: 44.0, r: 14.7, line: 0.0 }
             }
             2 => {
                 // a phone on its side: the sliders left, the toggles right
@@ -682,14 +776,23 @@ impl Engine {
         if p > 0.0 {
             // the real surface covers the pieces at the end
             if p < 0.95 {
-                let mut l = Layer { col: WHITE, p: Vec::with_capacity(8) };
+                let mut l = Layer { col: WHITE, p: Vec::with_capacity(MAXP) };
                 for j in 0..8 {
                     let a = eyes[j / 4].0;
                     // the outer pieces leave first, like a drop that is pulled
-                    let t = smooth(p * 1.42 - (j % 4) as f32 * 0.055 - (j / 4) as f32 * 0.02);
+                    let late = (j % 4) as f32 * 0.055 + (j / 4) as f32 * 0.02;
+                    let t = lands(p * 1.3 - late);
                     let b = Self::target(j, self.mode, i);
-                    let r = mixr(R { x: a.c.0 - a.b.0, y: a.c.1 - a.b.1, w: a.b.0 * 2.0, h: a.b.1 * 2.0, r: a.r, line: 0.0 }, b, t);
-                    let mut q = r.piece();
+                    let from = R { x: a.c.0 - a.b.0, y: a.c.1 - a.b.1, w: a.b.0 * 2.0, h: a.b.1 * 2.0, r: a.r, line: 0.0 };
+                    // not straight there: each eye's drops swing out a little
+                    let to = b.piece();
+                    let (dx, dy) = (to.c.0 - a.c.0, to.c.1 - a.c.1);
+                    let far = dx.hypot(dy).max(1.0);
+                    let side = if j < 4 { -1.0 } else { 1.0 } * if dy < 0.0 { -1.0 } else { 1.0 };
+                    let bow = |t: f32| (std::f32::consts::PI * t).sin().max(0.0) * (far * 0.1).min(34.0) * side;
+                    let on_way = |t: f32| (mix(a.c.0, to.c.0, t) - dy / far * bow(t), mix(a.c.1, to.c.1, t) + dx / far * bow(t));
+                    let mut q = mixr(from, b, t).piece();
+                    q.c = on_way(t);
                     // slimmer on the way: drops, not one big blot. On an icon
                     // it soaks in, whatever the shape of the icons
                     let mut z = 1.0 - 0.36 * (std::f32::consts::PI * t).sin().max(0.0);
@@ -703,7 +806,7 @@ impl Engine {
                     q.s = [(a.s[0].0, a.s[0].1 * g), (a.s[1].0, a.s[1].1 * g)];
                     q.g = a.g;
                     // they cling to each other while they part
-                    q.k = ew * 0.3 * (std::f32::consts::PI * (t / 0.7).min(1.0)).sin().max(0.0);
+                    q.k = ew * 0.85 * (std::f32::consts::PI * (t / 0.86).min(1.0)).sin().max(0.0);
                     if b.line > 0.0 {
                         // cards open into outlines early: no big white flash
                         let (from, over) = if self.mode == 3 { (0.0, 0.5) } else { (0.7, 0.28) };
@@ -714,7 +817,28 @@ impl Engine {
                             q.line = mix(q.b.0.min(q.b.1), b.line, smooth((t - from) / over));
                         }
                     }
+                    let flight = (std::f32::consts::PI * t).sin().max(0.0);
+                    if self.mode != 3 {
+                        // on the way a drop is round
+                        q.r = mix(q.r, q.b.0.min(q.b.1), (flight * 1.5).min(1.0));
+                        q.wave = a.wave * (1.0 - t * 4.0).max(0.0);
+                    }
+                    let thin = q.b.0.min(q.b.1);
+                    let line = q.line;
+                    let head = q.c;
                     l.p.push(q);
+                    // what it leaves behind follows as a smaller drop: a neck
+                    // between them, it tears, and is caught up again
+                    let t2 = lands(p * 1.3 - late - 0.15);
+                    let c = on_way(t2);
+                    let apart = (c.0 - head.0).hypot(c.1 - head.1);
+                    if self.mode != 3 && line == 0.0 && apart > 0.5 {
+                        let fade = if b.line > 0.0 { 1.0 - smooth((t - 0.35) / 0.3) } else { 1.0 - smooth((t - 0.8) / 0.2) };
+                        let rr = thin.min(ew * 0.4) * 0.7 * fade * (apart / 30.0).min(1.0);
+                        if rr > 0.3 {
+                            l.p.push(Piece { c, b: (rr, rr), r: rr, k: (apart * 1.4).min(ew * 0.8), ..Default::default() });
+                        }
+                    }
                 }
                 out.push(l);
             }
@@ -743,7 +867,10 @@ impl Engine {
                     continue;
                 };
                 let a = eyes[usize::from(n > colon)].0;
-                let g = smooth(ck);
+                // one after the other, the outer ones first
+                let order = if n < colon { n } else { 4 - n.min(4) };
+                let ck = smooth(ck * 1.24 - order as f32 * 0.2);
+                let g = smooth(ck * 1.3 - 0.3);
                 l.p.push(Piece {
                     c: (mix(a.c.0, cx, ck), mix(a.c.1, cy, ck)),
                     b: (mix(a.b.0, w * 0.38, ck), mix(a.b.1, cap / 2.0, ck)),
@@ -752,7 +879,8 @@ impl Engine {
                     line: 0.0,
                     s: [(a.s[0].0, a.s[0].1 * (1.0 - g)), (DIGIT0 + d as u8, g)],
                     g: (mix(a.g.0, cap / 2.0, ck), mix(a.g.1, cap / 2.0, ck)),
-                    k: ew * 0.8 * (ck * (1.0 - ck)).max(0.0),
+                    k: ew * 1.3 * (ck * (1.0 - ck)).max(0.0),
+                    wave: a.wave * (1.0 - ck * 4.0).max(0.0),
                 });
             }
         } else if hd > 0.0 {
@@ -768,6 +896,7 @@ impl Engine {
                 let a = eyes[n].0;
                 let mut q = mixr(bx(a), to[n], hd).piece();
                 q.rot = a.rot * (1.0 - hd).max(0.0);
+                q.wave = a.wave * (1.0 - hd * 4.0).max(0.0);
                 let g = (1.0 - hd * 2.5).max(0.0);
                 q.s = [(a.s[0].0, a.s[0].1 * g), (a.s[1].0, a.s[1].1 * g)];
                 q.g = a.g;
@@ -790,12 +919,22 @@ impl Engine {
                 q.rot = a.rot * (1.0 - pk).max(0.0);
                 q.s = [(a.s[0].0, a.s[0].1 * g), (a.s[1].0, a.s[1].1 * g)];
                 q.g = a.g;
-                q.k = ew * 0.8 * (pk * (1.0 - pk)).max(0.0);
+                q.k = ew * 1.3 * (pk * (1.0 - pk)).max(0.0);
+                q.wave = a.wave * (1.0 - pk * 4.0).max(0.0);
                 l.p.push(q);
             }
         } else {
-            l.p.push(eyes[0].0);
-            l.p.push(eyes[1].0);
+            let tail = (self.trail[0].x - self.look[0].x, self.trail[1].x - self.look[1].x);
+            let long = tail.0.hypot(tail.1);
+            for (q, _) in eyes {
+                l.p.push(q);
+                // a look: the drop goes first, the rest of it follows
+                let own = (1.0 - q.s[0].1 - q.s[1].1).max(0.0);
+                if long > 0.2 && own > 0.05 && self.orbit.x < 0.01 && self.merge.x < 0.01 {
+                    let k = 0.8 * own;
+                    l.p.push(Piece { c: (q.c.0 + tail.0 * 1.7, q.c.1 + tail.1 * 1.7), b: (q.b.0 * k, q.b.1 * k), r: q.r * k, rot: q.rot, k: (long * 2.4).min(ew * 0.5), ..Default::default() });
+                }
+            }
             let b = self.bars.x;
             if b > 0.0 {
                 // the sound bars drip out of the eyes
@@ -817,7 +956,7 @@ impl Engine {
                     let r = 3.2 * u * b.clamp(0.0, 1.1);
                     // (clear of the eyes above and of the dot below)
                     let h = (r + (1.5 + hh * fall * 0.8) * u * b.clamp(0.0, 1.0)).min(46.0);
-                    l.p.push(Piece { c: (mix(from.0, to.0, b), mix(from.1, to.1, b)), b: (r, h), r, k: ew * 0.5 * (b * (1.0 - b)).max(0.0) * 2.0, ..Default::default() });
+                    l.p.push(Piece { c: (mix(from.0, to.0, b), mix(from.1, to.1, b)), b: (r, h), r, k: ew * 0.5 * (b * (1.0 - b)).max(0.0) * 2.8, ..Default::default() });
                 }
             }
         }
@@ -860,28 +999,54 @@ impl Engine {
 
 // ---- a pixel ---------------------------------------------------------------
 
-/// the box around a layer (x0, y0, x1, y1)
-fn bounds(l: &Layer, s: f32) -> (f32, f32, f32, f32) {
-    let mut o = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for q in &l.p {
-        let g = if q.s[0].1 + q.s[1].1 > 0.0 { 1.35 } else { 0.0 };
-        let (mut w, mut h) = (q.b.0.max(q.g.0 * g), q.b.1.max(q.g.1 * g));
-        if q.rot != 0.0 {
-            let (sn, cs) = q.rot.sin_cos();
-            (w, h) = (w * cs.abs() + h * sn.abs(), w * sn.abs() + h * cs.abs());
-        }
-        let m = q.k * 0.5 + 2.0 / s;
-        o = (o.0.min(q.c.0 - w - m), o.1.min(q.c.1 - h - m), o.2.max(q.c.0 + w + m), o.3.max(q.c.1 + h + m));
+type Box4 = (f32, f32, f32, f32);
+
+fn grow(o: Box4, b: Box4) -> Box4 {
+    (o.0.min(b.0), o.1.min(b.1), o.2.max(b.2), o.3.max(b.3))
+}
+
+/// The box of one piece, in pixels
+fn bound(q: &Piece, s: f32) -> Box4 {
+    let g = if q.s[0].1 + q.s[1].1 > 0.0 { 1.35 } else { 0.0 };
+    let (mut w, mut h) = (q.b.0.max(q.g.0 * g), q.b.1.max(q.g.1 * g));
+    if q.rot != 0.0 {
+        let (sn, cs) = q.rot.sin_cos();
+        (w, h) = (w * cs.abs() + h * sn.abs(), w * sn.abs() + h * cs.abs());
     }
-    (o.0 * s, o.1 * s, o.2 * s, o.3 * s)
+    let m = q.k * 0.5 + q.wave.abs() * 1.6 + 2.0 / s;
+    ((q.c.0 - w - m) * s, (q.c.1 - h - m) * s, (q.c.0 + w + m) * s, (q.c.1 + h + m) * s)
+}
+
+/// The layer in parts too far from each other to flow together, each with
+/// its box: only what is around the drops is shaded, not all between them
+fn groups(l: &Layer, s: f32) -> Vec<(Vec<Piece>, Box4)> {
+    let k = l.p.iter().map(|q| q.k).fold(0.0, f32::max) * s;
+    let mut out: Vec<(Vec<Piece>, Box4)> = Vec::with_capacity(8);
+    for q in l.p.iter().take(MAXP) {
+        let mut one = (vec![*q], bound(q, s));
+        // whatever it touches becomes one with it, until nothing more does
+        // (the order of the pieces inside stays: they blend one by one)
+        loop {
+            let Some(n) = out.iter().position(|(_, b)| {
+                let o = one.1;
+                o.0 - k < b.2 + k && b.0 - k < o.2 + k && o.1 - k < b.3 + k && b.1 - k < o.3 + k
+            }) else { break };
+            let mut g = out.remove(n);
+            g.1 = grow(g.1, one.1);
+            g.0.append(&mut one.0);
+            one = g;
+        }
+        out.push(one);
+    }
+    out
 }
 
 /// How much of the pixel at (x, y) a layer covers; s: pixels per logical
 /// pixel. The same as the shader below, for screens without a GPU
-fn ink(l: &Layer, x: f32, y: f32, s: f32) -> f32 {
+fn ink(l: &[Piece], x: f32, y: f32, s: f32) -> f32 {
     let mut d = 1e5f32;
     let mut ring = 0f32;
-    for q in &l.p {
+    for q in l {
         let (sn, cs) = q.rot.sin_cos();
         let (px, py) = (x - q.c.0 * s, y - q.c.1 * s);
         let (px, py) = (cs * px + sn * py, cs * py - sn * px);
@@ -898,12 +1063,18 @@ fn ink(l: &Layer, x: f32, y: f32, s: f32) -> f32 {
                 }
             }
         }
+        if q.wave != 0.0 {
+            let l = px.hypot(py).max(1.0);
+            let (u, v) = (px / l, py / l);
+            let inside = (l / (0.6 * q.b.0.max(q.b.1) * s).max(1.0)).min(1.0);
+            e -= q.wave * s * inside * (u * (u * u - 3.0 * v * v) + 0.6 * (1.0 - 8.0 * u * u * v * v));
+        }
         if q.line > 0.0 {
             ring = ring.max((0.5 - e).min(0.5 + e + q.line * s).clamp(0.0, 1.0));
         } else {
             let k = (q.k * s).max(0.001);
             let h = (k - (d - e).abs()).max(0.0) / k;
-            d = d.min(e) - h * h * k * 0.25;
+            d = d.min(e) - h * h * h * k / 6.0;
         }
     }
     (0.5 - d).clamp(0.0, 1.0).max(ring)
@@ -926,9 +1097,9 @@ fn cell(c: u8, x: f32, y: f32) -> f32 {
 /// it. Returns its place (x, y, w, h) in pixels
 pub fn raster(layers: &[Layer], s: f32, w: usize, h: usize, buf: &mut Vec<u8>) -> (usize, usize, usize, usize) {
     let mut o = (f32::MAX, f32::MAX, 0f32, 0f32);
-    let boxes: Vec<_> = layers.iter().map(|l| bounds(l, s)).collect();
-    for b in &boxes {
-        o = (o.0.min(b.0), o.1.min(b.1), o.2.max(b.2), o.3.max(b.3));
+    let parts: Vec<_> = layers.iter().flat_map(|l| groups(l, s).into_iter().map(|g| (l.col, g.0, g.1))).collect();
+    for b in &parts {
+        o = grow(o, b.2);
     }
     let (x0, y0) = (o.0.max(0.0) as usize, o.1.max(0.0) as usize);
     let (x1, y1) = ((o.2.max(0.0) as usize + 1).min(w), (o.3.max(0.0) as usize + 1).min(h));
@@ -941,14 +1112,14 @@ pub fn raster(layers: &[Layer], s: f32, w: usize, h: usize, buf: &mut Vec<u8>) -
     for p in buf.chunks_exact_mut(4) {
         p[3] = 255;
     }
-    for (l, b) in layers.iter().zip(&boxes) {
+    for (col, l, b) in &parts {
         for y in (b.1.max(0.0) as usize).max(y0)..(b.3.max(0.0) as usize + 1).min(y1) {
             for x in (b.0.max(0.0) as usize).max(x0)..(b.2.max(0.0) as usize + 1).min(x1) {
-                let a = ink(l, x as f32 + 0.5, y as f32 + 0.5, s) * l.col[3];
+                let a = ink(l, x as f32 + 0.5, y as f32 + 0.5, s) * col[3];
                 if a > 0.0 {
                     let q = ((y - y0) * bw + x - x0) * 4;
                     for c in 0..3 {
-                        buf[q + c] = mix(buf[q + c] as f32, l.col[c] * 255.0, a) as u8;
+                        buf[q + c] = mix(buf[q + c] as f32, col[c] * 255.0, a) as u8;
                     }
                 }
             }
@@ -1024,7 +1195,7 @@ varying vec2 p;
 uniform sampler2D at;
 uniform int n;
 uniform vec4 col;
-uniform vec4 bx[12], pr[12], sh[12], gl[12];
+uniform vec4 bx[16], pr[16], sh[16], gl[16];
 float cell(float c, vec2 q){
   vec2 o = vec2(mod(c, 8.0), floor(c / 8.0));
   return (0.5 - texture2D(at, (o + clamp(q * 0.6666667, -0.49, 0.49) + 0.5) / vec2(8.0, 6.0)).r) * 0.5
@@ -1032,7 +1203,7 @@ float cell(float c, vec2 q){
 }
 void main(){
   float d = 1e5, ring = 0.0;
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 16; i++) {
     if (i >= n) break;
     vec2 q = p - bx[i].xy;
     q = vec2(pr[i].y*q.x + pr[i].z*q.y, pr[i].y*q.y - pr[i].z*q.x);
@@ -1047,11 +1218,16 @@ void main(){
       if (sh[i].y > 0.0) e += sh[i].y * z * cell(sh[i].x, g);
       if (sh[i].w > 0.0) e += sh[i].w * z * cell(sh[i].z, g);
     }
+    if (gl[i].w != 0.0) {
+      float l = max(length(q), 1.0);
+      vec2 u = q / l, v = u * u;
+      e -= gl[i].w * min(l / max(0.6 * max(bx[i].z, bx[i].w), 1.0), 1.0) * (u.x * (v.x - 3.0 * v.y) + 0.6 - 4.8 * v.x * v.y);
+    }
     if (pr[i].w > 0.0) ring = max(ring, clamp(min(0.5 - e, 0.5 + e + pr[i].w), 0.0, 1.0));
     else {
       float k = max(gl[i].z, 0.001);
       float h = max(k - abs(d - e), 0.0) / k;
-      d = min(d, e) - h*h*k*0.25;
+      d = min(d, e) - h*h*h*k*0.1666667;
     }
   }
   float ink = max(clamp(0.5 - d, 0.0, 1.0), ring) * col.a;
@@ -1145,21 +1321,20 @@ impl Gpu {
             (g.glUniform1i)(u[3], 0);
             (g.glUniform4f)(u[1], c, sn, tx, ty);
             (g.glUniform4f)(u[2], sw, sh, 0.0, 0.0);
-            for l in layers {
-                let b = bounds(l, s);
+            for (l, (p, b)) in layers.iter().flat_map(|l| groups(l, s).into_iter().map(move |g| (l, g))) {
                 let b = (b.0.max(0.0), b.1.max(0.0), b.2.min(vw), b.3.min(vh));
                 if b.2 <= b.0 || b.3 <= b.1 {
                     continue;
                 }
-                let n = l.p.len().min(MAXP);
+                let n = p.len().min(MAXP);
                 let mut a = [[0f32; 4 * MAXP]; 4];
-                for (i, q) in l.p.iter().take(n).enumerate() {
+                for (i, q) in p.iter().take(n).enumerate() {
                     let (sn, cs) = q.rot.sin_cos();
                     let v = [
                         [q.c.0 * s, q.c.1 * s, q.b.0 * s, q.b.1 * s],
                         [q.r * s, cs, sn, q.line * s],
                         [q.s[0].0 as f32, q.s[0].1, q.s[1].0 as f32, q.s[1].1],
-                        [(q.g.0 * s).max(0.01), (q.g.1 * s).max(0.01), q.k * s, 0.0],
+                        [(q.g.0 * s).max(0.01), (q.g.1 * s).max(0.01), q.k * s, q.wave * s],
                     ];
                     for k in 0..4 {
                         a[k][i * 4..i * 4 + 4].copy_from_slice(&v[k]);
@@ -1245,7 +1420,10 @@ mod tests {
         assert!((0..300).all(|_| e.step(1.0 / 60.0, &i)));
         assert!(rest(&mut e, &home()) < 120);
         e.blink();
-        assert!(rest(&mut e, &home()) < 20);
+        // (the skin swings a little after it)
+        assert!(rest(&mut e, &home()) < 60);
+        // and a still home asks for no frame at all
+        assert!((0..100).all(|_| !e.step(1.0 / 60.0, &home())));
     }
 
     /// however loud the voice is, the eyes and the sound bars stay apart
@@ -1287,6 +1465,46 @@ mod tests {
             assert!(rest(&mut e, &i) < 5);
         }
         assert_eq!((e.p.x, e.clock.x), (0.0, 0.0));
+    }
+
+    /// drawn in parts, a frame is what it is drawn whole
+    #[test]
+    fn parts_are_the_whole() {
+        for m in 1..=6 {
+            for n in 1..20 {
+                let i = Input { mode: m, open: true, drag: Some(n as f32 / 20.0), ..home() };
+                let mut e = Engine::default();
+                e.step(1.0 / 60.0, &i);
+                for l in e.layers(&i) {
+                    assert!(l.p.len() <= MAXP);
+                    let parts = groups(&l, 0.5);
+                    for y in (0..468).step_by(3) {
+                        for x in (0..216).step_by(3) {
+                            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                            let whole = ink(&l.p, x, y, 0.5);
+                            let part = parts.iter().filter(|g| x > g.1.0 && x < g.1.2 && y > g.1.1 && y < g.1.3).map(|g| ink(&g.0, x, y, 0.5)).fold(0.0, f32::max);
+                            assert!((whole - part).abs() < 0.02, "surface {m} at {n}: {whole} {part} ({x}, {y})");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn eases_in_and_out() {
+        let mut p = Spring::default();
+        let mut way = vec![0.0];
+        while p.ease(1.0 / 120.0, 1.0, 0.44) { way.push(p.x); }
+        let step: Vec<f32> = way.windows(2).map(|w| w[1] - w[0]).collect();
+        let most = step.iter().cloned().fold(0.0, f32::max);
+        assert!(step.iter().all(|s| *s >= 0.0) && *way.last().unwrap() == 1.0);
+        assert!(step[1] < most * 0.1 && step[step.len() - 2] < most * 0.1, "{step:?}");
+        // let go by a fast finger: no stop, and not past the end
+        let mut p = Spring { x: 0.5, v: 9.0, ..Spring::default() };
+        p.ease(1.0 / 120.0, 1.0, 0.44);
+        assert!(p.x > 0.56, "{}", p.x);
+        while p.ease(1.0 / 120.0, 1.0, 0.44) { assert!(p.x <= 1.0001, "{}", p.x); }
     }
 
     #[test]
@@ -1365,9 +1583,9 @@ mod tests {
         flows(&mut e, home(), 700, "answered");
         // straight from one to the other
         flows(&mut e, Input { clock: true, ..home() }, 400, "clock again");
-        flows(&mut e, Input { hud: Some(0.5), ..home() }, 700, "clock to hud");
+        flows(&mut e, Input { hud: Some(0.5), ..home() }, 1000, "clock to hud");
         assert!(e.hud.x > 0.9 && e.clock.x == 0.0);
-        flows(&mut e, Input { peek: true, ..home() }, 700, "hud to peek");
+        flows(&mut e, Input { peek: true, ..home() }, 1000, "hud to peek");
         assert!(e.peek.x > 0.9 && e.hud.x == 0.0);
         flows(&mut e, home(), 500, "and home");
         e.from_app();
