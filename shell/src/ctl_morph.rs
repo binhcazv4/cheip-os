@@ -467,13 +467,11 @@ fn input(ui: &AppWindow) -> Input {
         hide: m.get_hide(),
         bot: if m.get_bot_active() { m.get_bot_state() } else { 0 },
         beat: m.get_beat(),
-        clock: m.get_clock(),
+        clock: false,
         time: sys.get_time().to_string(),
         hud: m.get_hud().then_some(volume),
         peek: m.get_peek(),
-        dot: if m.get_clock() {
-            0
-        } else if sys.get_charging() {
+        dot: if sys.get_charging() {
             1
         } else if sys.get_has_battery() && sys.get_battery() <= 15 {
             2
@@ -632,11 +630,11 @@ fn advance(ui: &AppWindow, dt: f32) -> bool {
     let m = ui.global::<MorphG>();
     let i = input(ui);
     let shown = m.get_shown();
-    let (going, p, mode, clock, hud, peek) = ENGINE.with(|e| {
+    let (going, p, mode, hud, peek) = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let going = shown && e.e.step(dt, &i);
         e.active = going;
-        (going, e.e.p.x, e.e.mode, e.e.clock.x, e.e.hud.x, e.e.peek.x)
+        (going, e.e.p.x, e.e.mode, e.e.hud.x, e.e.peek.x)
     });
     // (only what changed: a set property is a redraw)
     if i.drag.is_none() && m.get_p() != p {
@@ -644,9 +642,6 @@ fn advance(ui: &AppWindow, dt: f32) -> bool {
     }
     if i.drag.is_none() && mode == 0 && i.mode != 0 && !i.open {
         m.set_surface(0);
-    }
-    if m.get_clock_p() != clock {
-        m.set_clock_p(clock);
     }
     if m.get_hud_p() != hud {
         m.set_hud_p(hud);
@@ -742,7 +737,6 @@ pub fn peek(ui: &AppWindow, n: &crate::NotifItem) -> bool {
     }
     let m = ui.global::<MorphG>();
     m.set_hud(false);
-    m.set_clock(false);
     m.set_peek_item(n.clone());
     m.set_peek(true);
     kick(ui);
@@ -800,7 +794,6 @@ fn wire_eyes(ui: &AppWindow) {
         let m = ui.global::<MorphG>();
         if !shown {
             m.set_p(0.0);
-            m.set_clock_p(0.0);
             m.set_peek(false);
             m.set_peek_p(0.0);
             m.set_hud(false);

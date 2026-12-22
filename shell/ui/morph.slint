@@ -1,7 +1,7 @@
 // MORPH OS: two eyes are the home screen. They flow into every surface: the
-// apps (swipe up), the controls (right), the recent apps (left), the
-// notifications (down), and for a moment into the time, the volume or a new
-// message. When DeskBot runs, these eyes are its face.
+// recent apps (swipe up), the controls (right), the apps (left), the
+// notifications (down), and for a moment into the volume or a new message.
+// The time is at the top of the controls, not on the eyes. When DeskBot runs, these eyes are its face.
 // AMOLED: pure black, white shapes, colour only where it means something.
 // The eyes themselves are not here: src/morph_engine.rs draws them on the GPU
 // under this interface (one pass, only while something moves). This file says
@@ -82,7 +82,6 @@ export global MorphG {
     in-out property <float> look-x: 0;
     in-out property <float> look-y: 0;
     in-out property <float> beat: 0;
-    in-out property <bool> clock: false;
     in-out property <float> scroll: 0;
     in-out property <bool> dragging: false;
     in-out property <bool> open: false;
@@ -94,7 +93,6 @@ export global MorphG {
     callback heading(bool) -> bool;
     // told by the engine: how far each change is, 0..1
     in-out property <float> p: 0;
-    in property <float> clock-p: 0;
     in property <float> hud-p: 0;
     in property <float> peek-p: 0;
     in-out property <bool> hud: false;
@@ -159,12 +157,8 @@ export component MorphHome inherits Rectangle {
     changed beat => { MorphG.beat = root.beat; MorphG.kick(); }
     changed look-x => { MorphG.look-x = root.look-x / 1px; MorphG.kick(); }
     changed look-y => { MorphG.look-y = root.look-y / 1px; MorphG.kick(); }
-    changed clock => { MorphG.clock = root.clock; MorphG.kick(); }
     property <int> bot: MorphG.bot-active ? 1 + MorphG.bot-state : 0;
     changed bot => { MorphG.kick(); }
-    // a message or the volume takes the place of the time
-    property <bool> other: MorphG.peek || MorphG.hud;
-    changed other => { if (root.other) { root.clock = false; clock-timer.running = false; } }
     changed still => { MorphG.still = root.still; MorphG.kick(); }
     property <int> dot: Sys.charging ? 1 : Sys.has-battery && Sys.battery <= 15 ? 2 : Sys.notifications.length > 0 ? 3 : 0;
     changed dot => { MorphG.kick(); }
@@ -220,7 +214,7 @@ export component MorphHome inherits Rectangle {
     }
     changed awake => {
         MorphG.trace("awake " + (root.awake ? "1" : "0"));
-        if (!root.awake) { root.mode = 0; root.dragging = false; MorphG.open = false; root.clock = false; }
+        if (!root.awake) { root.mode = 0; root.dragging = false; MorphG.open = false; }
         MorphG.shown = root.awake;
         MorphG.showing();
         // what DeskBot asked in the dark, or under an app
@@ -233,7 +227,7 @@ export component MorphHome inherits Rectangle {
         root.dragging = false;
         MorphG.peek = false;
         MorphG.hud = false;
-        root.clock = false;
+       
         root.mode = m;
         MorphG.open = true;
         MorphG.kick();
@@ -395,10 +389,10 @@ export component MorphHome inherits Rectangle {
             hold.running = false;
             let vertical = abs(dy) > abs(dx);
             // a list scrolls; the way back out is the way it came in: the apps
-            // go down again from their top (or the empty space above them),
-            // the notifications up from their end, the cards right from the first
+            // go right, the cards down (so neither is in the way of its own
+            // scrolling), the notifications up from their end
             if (root.p > 0.5 && vertical && root.list-max > 0px
-                && ((root.mode == 1 && !(dy > 0 && (root.apps-scroll <= 0px || root.sy < root.top + 30px)))
+                && (root.mode == 1
                     || (root.mode == 4 && !(dy < 0 && root.apps-scroll >= root.list-max - 1px)))) {
                 root.scrolling = true;
                 root.scroll-start = root.apps-scroll;
@@ -406,7 +400,7 @@ export component MorphHome inherits Rectangle {
                 root.last-t = animation-tick();
                 return;
             }
-            if (root.p > 0.5 && root.mode == 3 && !vertical && Shell.recents.length > 1 && !(dx > 0 && root.cards-x <= 0px)) {
+            if (root.p > 0.5 && root.mode == 3 && !vertical && Shell.recents.length > 1) {
                 root.carding = true;
                 root.scroll-start = root.cards-x;
                 root.last-x = x;
@@ -431,15 +425,14 @@ export component MorphHome inherits Rectangle {
             root.past = root.p-start > 0.5;
             MorphG.peek = false;
             MorphG.hud = false;
-            root.clock = false;
             root.dragging = true;
             if (root.mode == 0) {
-                // up apps, right controls, left recents, down notifications
-                root.mode = vertical ? (dy < 0 ? 1 : 4) : (dx < 0 ? 3 : 2);
+                // up recents, right controls, left apps, down notifications
+                root.mode = vertical ? (dy < 0 ? 3 : 4) : (dx < 0 ? 1 : 2);
             }
         }
         if (!root.dragging) { return; }
-        let along = root.mode == 1 ? -dy : root.mode == 2 ? dx : root.mode == 3 ? -dx : dy;
+        let along = root.mode == 1 ? -dx : root.mode == 2 ? dx : root.mode == 3 ? -dy : dy;
         // an open surface closes the way it came: any drag away from it
         root.p = clamp(root.p-start + along / 280px, 0, 1);
         let now-past = root.p > (root.opened-at-start ? 0.7 : 0.32);
@@ -460,7 +453,7 @@ export component MorphHome inherits Rectangle {
         moved => { root.g-move(self.mouse-x, self.mouse-y); }
         clicked => { root.g-click(); }
         double-clicked => {
-            if (root.mode == 0 && !MorphG.bot-active) { root.clock = false; root.react(2, 1.2s); }
+            if (root.mode == 0 && !MorphG.bot-active) { root.react(2, 1.2s); }
         }
     }
     hold := Timer {
@@ -473,14 +466,6 @@ export component MorphHome inherits Rectangle {
     }
 
     // ---- the eight pieces ----------------------------------------------
-    property <bool> clock: false;
-    // the date under the time the eyes became
-    if MorphG.clock-p > 0.01: Text {
-        y: root.cy + root.eh + 6px + (1 - MorphG.clock-p) * 14px; width: root.width; horizontal-alignment: center;
-        opacity: clamp(MorphG.clock-p, 0, 1);
-        text: Sys.date + (Sys.has-battery ? "  ·  " + Sys.battery + "%" : "");
-        color: #8a8a8a; font-family: Theme.body; font-size: 15px;
-    }
     // the level the eyes became (volume keys)
     if MorphG.hud-p > 0.4: Icon {
         x: 48px + 18px; y: root.cy + (root.eh - 22px) / 2; size: 22px;
@@ -510,33 +495,21 @@ export component MorphHome inherits Rectangle {
     }
 
     // what DeskBot does, in words (its sound bars come out of the eyes)
-    if MorphG.bot-active && root.mode == 0 && MorphG.bot-state != 1 && MorphG.bot-state != 3 && !root.clock && !MorphG.peek: Text {
+    if MorphG.bot-active && root.mode == 0 && MorphG.bot-state != 1 && MorphG.bot-state != 3 && !MorphG.peek: Text {
         y: root.cy + root.eh + 70px;   // under the dot
         width: root.width; horizontal-alignment: center;
         text: MorphG.bot-state == 2 ? @tr("thinking…") : MorphG.bot-state == 4 ? @tr("connecting…") : MorphG.bot-state == 5 ? @tr("can't reach DeskBot") : @tr("hold the eyes to talk");
         color: #5a5a5a; font-family: Theme.body; font-size: 14px;
     }
-    // the time, always there; touched, the eyes become it for a moment
-    if root.mode == 0 || root.p < 0.25: Rectangle {
-        x: (root.width - self.width) / 2; y: root.top - 8px; width: 180px; height: 44px;
-        opacity: (root.mode == 0 ? 1 : 1 - clamp(root.p * 4, 0, 1)) * (1 - clamp(MorphG.clock-p, 0, 1));
-        Text {
-            text: Sys.time + (Sys.has-battery ? "   " + Sys.battery + "%" : "");
-            color: #9a9a9a; font-family: Theme.body; font-size: 17px; font-weight: 600;
-        }
-        if root.mode == 0: TouchArea {
-            clicked => { root.clock = true; clock-timer.running = true; clock-timer.restart(); }
-        }
-    }
     // a command still runs after its panel was put away
-    if MorphG.con == 0 && MorphG.con-last == 2 && MorphG.con-state == "run" && root.mode == 0 && !root.clock && !root.call: Rectangle {
+    if MorphG.con == 0 && MorphG.con-last == 2 && MorphG.con-state == "run" && root.mode == 0 && !root.call: Rectangle {
         x: (root.width - self.width) / 2; y: root.cy + root.eh + 206px; width: 210px; height: 44px; border-radius: 22px;
         border-color: #ffffff; border-width: 1.5px;
         Text { text: "Lệnh đang chạy · xem"; color: #ffffff; font-family: Theme.body; font-size: 14px; }
         TouchArea { clicked => { MorphG.con = 2; } }
     }
     // Claude Code on the computer: who works or waits, and a dot for each
-    if MorphG.bot-active && root.mode == 0 && MorphG.claude.length > 0 && !root.clock && !MorphG.peek && !root.call: Rectangle {
+    if MorphG.bot-active && root.mode == 0 && MorphG.claude.length > 0 && !MorphG.peek && !root.call: Rectangle {
         y: root.cy + root.eh + 132px; width: root.width; height: 72px;
         Text {
             x: root.pad; y: 6px; width: root.width - 2 * root.pad; horizontal-alignment: center; overflow: elide;
@@ -787,13 +760,13 @@ export component MorphHome inherits Rectangle {
                 }
                 if !r.has-shot: Icon { size: 48px; d: r.glyph; tint: #ffffff; }
                 cd := TouchArea {
-                    // up: close the app; sideways: the surface's own gesture;
+                    // up: close the app; sideways the next card, down the way out;
                     // a tap opens it
                     property <bool> lifting: false;
                     moved => {
                         let ddx = self.mouse-x - self.pressed-x;
                         let ddy = self.mouse-y - self.pressed-y;
-                        if (!self.lifting && !root.dragging && abs(ddy) > 10px && abs(ddy) > abs(ddx)) { self.lifting = true; }
+                        if (!self.lifting && !root.dragging && ddy < -10px && -ddy > abs(ddx)) { self.lifting = true; }
                         if (self.lifting) { parent.lift = ddy; } else { root.g-move(self.mouse-x + self.absolute-position.x - root.absolute-position.x, self.mouse-y + self.absolute-position.y - root.absolute-position.y); }
                     }
                     pointer-event(ev) => {
@@ -1200,23 +1173,19 @@ export component MorphHome inherits Rectangle {
     property <[duration]> blink-gaps: [3.4s, 5.6s, 2.8s, 6.4s, 4.2s, 0.35s, 4.8s, 7.2s, 3.1s, 5.0s, 0.3s, 6.0s];
     blink := Timer {
         interval: root.blink-gaps[mod(root.blinks, 12)];
-        running: root.mode == 0 && !root.still && !root.clock && root.reaction < 0 && !root.night && !(Sys.has-battery && Sys.battery <= 15);
+        running: root.mode == 0 && !root.still && root.reaction < 0 && !root.night && !(Sys.has-battery && Sys.battery <= 15);
         triggered => { root.blinks += 1; MorphG.blink(); }
     }
     react-timer := Timer {
         interval: root.react-for; running: false;
         triggered => { root.reaction = -1; self.running = false; }
     }
-    clock-timer := Timer {
-        interval: 3.5s; running: false;
-        triggered => { root.clock = false; self.running = false; }
-    }
     // a small expression now and then; more often, and happier, when the
     // phone is used a lot, sulky when it is left alone
     property <int> idle-n: 0;
     idle := Timer {
         interval: root.affection > 0.6 ? 11s : 18s;
-        running: root.mode == 0 && !root.still && !MorphG.bot-active && !root.clock && !root.night;
+        running: root.mode == 0 && !root.still && !MorphG.bot-active && !root.night;
         triggered => {
             root.idle-n += 1;
             root.affection = max(0, root.affection - 0.03);

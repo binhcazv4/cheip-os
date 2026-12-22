@@ -232,7 +232,7 @@ fn main() {
     }
 
     // CHEIP_ONLY=console: DeskBot's console, and which touches count
-    if std::env::var("CHEIP_ONLY").is_ok_and(|v| v == "console") {
+    if std::env::var("CHEIP_ONLY").is_ok_and(|v| v == "console" || v == "swipes") {
         use cheip_shell::ctl_morph::{test_line, SENT};
         use slint::platform::{PointerEventButton, WindowEvent};
         let m = ui.global::<cheip_shell::MorphG>();
@@ -248,6 +248,66 @@ fn main() {
         let to = |x: f32, y: f32| ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
         let up = |x: f32, y: f32| ui.window().dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(x, y), button: PointerEventButton::Left });
         let sent = || std::mem::take(&mut *SENT.lock().unwrap());
+        if std::env::var("CHEIP_ONLY").is_ok_and(|v| v == "swipes") {
+            // each surface goes the way it came, wherever the finger lands
+            let mut drag = |x: f32, y: f32, dx: f32, dy: f32| {
+                down(x, y);
+                for k in 1..=10 { ctx.advance(16); to(x + dx * k as f32 / 10.0, y + dy * k as f32 / 10.0); }
+                up(x + dx, y + dy);
+                ctx.advance(1400);
+            };
+            let at = || m.get_surface();
+            let volume = || (ui.global::<cheip_shell::Sys>().get_brightness() * 100.0) as i32;
+            for y in [100.0, 164.0, 240.0, 340.0, h - 200.0] {
+                drag(60.0, h * 0.8, 260.0, 0.0);
+                assert_eq!(at(), 2, "controls open");
+                let v = volume();
+                // (not on the end of the bar: that one is the level)
+                drag(w - 30.0, y, -260.0, 0.0);
+                assert_eq!((at(), volume()), (0, v), "controls close from {y}");
+            }
+            for y in [90.0, h * 0.4, h - 60.0] {
+                drag(w - 60.0, h * 0.8, -260.0, 0.0);
+                assert_eq!(at(), 1, "apps open");
+                drag(60.0, y, 260.0, 0.0);
+                assert_eq!(at(), 0, "apps close from {y}");
+            }
+            drag(w - 60.0, h * 0.8, -260.0, 0.0);
+            // up and down only scroll; sideways closes, scrolled or not
+            drag(w / 2.0, h * 0.7, 0.0, -300.0);
+            let more = m.get_scroll();
+            drag(w / 2.0, h * 0.3, 0.0, 300.0);
+            println!("apps: scrolled {more}, then {}, surface {}", m.get_scroll(), at());
+            drag(w / 2.0, h * 0.3, 0.0, 300.0);
+            assert_eq!((at(), m.get_scroll()), (1, 0.0), "a pull at the top keeps the apps");
+            drag(60.0, h * 0.5, 260.0, 0.0);
+            assert_eq!(at(), 0, "apps close");
+            let cards = || slint::Model::row_count(&ui.global::<Shell>().get_recents());
+            let had = cards();
+            for y in [90.0, h * 0.4, h - 54.0] {
+                drag(w / 2.0, h * 0.8, 0.0, -300.0);
+                assert_eq!(at(), 3, "recent apps open");
+                drag(w * 0.8, h * 0.4, -260.0, 0.0);
+                drag(w * 0.2, h * 0.4, 260.0, 0.0);
+                assert_eq!(at(), 3, "sideways: from card to card");
+                // (from the bottom only a little way down is left)
+                drag(w / 2.0, y.min(h - 320.0), 0.0, 300.0);
+                assert_eq!((at(), cards()), (0, had), "recent apps close from {y}");
+            }
+            drag(w / 2.0, h * 0.7, 0.0, 300.0);
+            assert_eq!(at(), 4, "notifications open");
+            drag(w / 2.0, h * 0.7, 0.0, -300.0);
+            assert_eq!(at(), 0, "notifications close");
+            for (n, x) in [(1, "apps"), (2, "controls")] {
+                m.set_want(n);
+                for k in 0..9 { ctx.advance(64); ctx.shot(&format!("go-{x}-{k}")); }
+                ctx.advance(900);
+                ctx.shot(&format!("is-{x}"));
+                m.set_home_req(m.get_home_req() + 1);
+                ctx.advance(1500);
+            }
+            return;
+        }
         let (gx, by) = (w * 0.75, h - 72.0);
         sent();
         let ask = |id: &str, more: &str| format!(r#"@ASK {{"id":"{id}","place":"V50S · root","title":"Chạy lệnh","edit":true{more}}}"#);
@@ -319,14 +379,13 @@ fn main() {
         test_line(&ui, "@ASKEND");
         ctx.advance(1500);
         ctx.shot("con-gone");
-        // a tap beside the eyes is nothing, one on the time is the time
-        down(w / 2.0, h * 0.8); up(w / 2.0, h * 0.8);
-        ctx.advance(700);
-        assert!(m.get_clock_p() < 0.01, "a tap beside the eyes");
-        down(w / 2.0, 78.0); up(w / 2.0, 78.0);
-        ctx.advance(900);
-        assert!(m.get_clock_p() > 0.9, "a tap on the time");
-        ctx.shot("con-clock");
+        // taps beside the eyes, and where the time once was, are nothing
+        for y in [h * 0.8, 78.0] {
+            down(w / 2.0, y); up(w / 2.0, y);
+            ctx.advance(700);
+            assert_eq!((m.get_surface(), m.get_p()), (0, 0.0), "a tap at {y}");
+        }
+        ctx.shot("con-bare");
         ctx.advance(4500);
         test_line(&ui, r#"@RUN {"place":"V50S · root","text":"df -h /","out":"Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda21      110G   41G   64G  40% /","state":"ok","secs":4}"#);
         ctx.advance(1500);
@@ -347,53 +406,6 @@ fn main() {
         println!("turn: {:?}", sent());
         m.set_con(0);
         ctx.advance(1500);
-        // each surface goes the way it came, wherever the finger lands
-        let mut drag = |x: f32, y: f32, dx: f32, dy: f32| {
-            down(x, y);
-            for k in 1..=10 { ctx.advance(16); to(x + dx * k as f32 / 10.0, y + dy * k as f32 / 10.0); }
-            up(x + dx, y + dy);
-            ctx.advance(1400);
-        };
-        let at = || m.get_surface();
-        let volume = || (ui.global::<cheip_shell::Sys>().get_brightness() * 100.0) as i32;
-        for y in [100.0, 164.0, 240.0, 340.0, h - 200.0] {
-            drag(60.0, h * 0.8, 260.0, 0.0);
-            assert_eq!(at(), 2, "controls open");
-            let v = volume();
-            // (not on the end of the bar: that one is the level)
-            drag(w - 30.0, y, -260.0, 0.0);
-            assert_eq!((at(), volume()), (0, v), "controls close from {y}");
-        }
-        for y in [90.0, h * 0.4] {
-            drag(w / 2.0, h * 0.8, 0.0, -300.0);
-            assert_eq!(at(), 1, "apps open");
-            drag(w / 2.0, y, 0.0, 300.0);
-            assert_eq!(at(), 0, "apps close from {y}");
-        }
-        drag(w / 2.0, h * 0.8, 0.0, -300.0);
-        // scrolled, the list comes back to its top first
-        drag(w / 2.0, h * 0.7, 0.0, -300.0);
-        let more = m.get_scroll();
-        drag(w / 2.0, h * 0.4, 0.0, 200.0);
-        println!("apps: scrolled {more}, then {}, surface {}", m.get_scroll(), at());
-        drag(w / 2.0, 80.0, 0.0, 300.0);
-        assert_eq!(at(), 0, "apps close from above the list");
-        drag(w - 60.0, h * 0.8, -260.0, 0.0);
-        assert_eq!(at(), 3, "recent apps open");
-        drag(100.0, h * 0.4, 260.0, 0.0);
-        assert_eq!(at(), 0, "recent apps close");
-        drag(w / 2.0, h * 0.7, 0.0, 300.0);
-        assert_eq!(at(), 4, "notifications open");
-        drag(w / 2.0, h * 0.7, 0.0, -300.0);
-        assert_eq!(at(), 0, "notifications close");
-        for (n, x) in [(1, "apps"), (2, "controls")] {
-            m.set_want(n);
-            for k in 0..9 { ctx.advance(64); ctx.shot(&format!("go-{x}-{k}")); }
-            ctx.advance(900);
-            ctx.shot(&format!("is-{x}"));
-            m.set_want(0);
-            ctx.advance(1500);
-        }
         return;
     }
     // CHEIP_ONLY=morphemo, morphemo2: every expression, one by one
@@ -487,9 +499,6 @@ fn main() {
             m.set_home_req(m.get_home_req() + 1);
             ctx.advance(900);
         }
-        tap(sz.width / 2.0, sz.height * 0.8);
-        flow(&mut ctx, "clock");
-        ctx.advance(4000);
         ui.global::<Sys>().set_media_active(true);
         cheip_shell::ctl_morph::volume_key(&ui);
         flow(&mut ctx, "volume");

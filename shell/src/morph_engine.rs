@@ -524,7 +524,7 @@ impl Engine {
             on |= self.look[n].ease(dt, lk[n], 0.30);
         }
         for n in 0..2 {
-            on |= self.trail[n].to(dt, self.look[n].x, 11.0, 1.0, 0.05);
+            on |= self.trail[n].to(dt, self.look[n].x, 13.0, 1.0, 0.2);
         }
         if self.was_expr != i.expr {
             self.was_expr = i.expr;
@@ -535,7 +535,7 @@ impl Engine {
         }
         // (a push while it still swings adds up, but not without end)
         self.skin.v = self.skin.v.clamp(-16.0, 16.0);
-        let swings = self.skin.to(dt, 0.0, 15.0, 0.25, 0.03);
+        let swings = self.skin.to(dt, 0.0, 16.0, 0.32, 0.05);
         // (nobody sees it under a surface: no frames for it)
         on |= swings && self.p.x < 0.5;
         on |= self.beat.to(dt, i.beat, 19.0, 0.62, 0.004);

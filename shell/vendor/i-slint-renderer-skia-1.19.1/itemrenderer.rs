@@ -1094,7 +1094,31 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         _size: LogicalSize,
     ) -> RenderingResult {
         let opacity = opacity_item.opacity();
-        if Opacity::need_layer(item_rc, opacity) {
+        // Cheip OS: `cache-rendering-hint` puts a Layer under the Opacity. Taken
+        // as "has children" it cost a see-through copy of the whole screen each
+        // frame, even with everything in it hidden. Hidden: nothing to draw.
+        // Cached: the one picture is faded as it is drawn
+        let layer_rc = item_rc.first_child().filter(|c| c.next_sibling().is_none());
+        let layer = layer_rc.as_ref().and_then(|c| {
+            i_slint_core::items::ItemRef::downcast_pin::<Layer>(c.borrow())
+                .map(|l| l.cache_rendering_hint() && !l.wraps_backdrop_blur())
+        });
+        let mut group_rc = item_rc;
+        if let (Some(cached), Some(l)) = (layer, layer_rc.as_ref()) {
+            let hidden = l.first_child().is_some_and(|c| {
+                i_slint_core::items::ItemRef::downcast_pin::<i_slint_core::items::Clip>(c.borrow())
+                    .is_some_and(|c| c.is_visibility_clip() && c.clip())
+            });
+            if hidden {
+                return RenderingResult::ContinueRenderingWithoutChildren;
+            }
+            if cached {
+                self.apply_opacity(opacity);
+                return RenderingResult::ContinueRenderingChildren;
+            }
+            group_rc = l;
+        }
+        if Opacity::need_layer(group_rc, opacity) {
             let mut layer = skia_safe::canvas::SaveLayerRec::default();
             let paint = if opacity_item.wraps_backdrop_blur() {
                 // Skia's backdrop filter only reads the layer it's drawn into.
