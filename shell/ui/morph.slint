@@ -1005,13 +1005,16 @@ export component MorphHome inherits Rectangle {
             property <bool> hold: cs.k == 1 && MorphG.con-hold && !cs.typing;
             property <bool> plain: cs.k == 1;
             property <float> fill: 0;
-            states [
-                holding when self.hold && gt.pressed && self.can: {
-                    fill: 1;
-                    in { animate fill { duration: 2000ms; } }
-                    out { animate fill { duration: 160ms; } }
+            // the bar is the clock: full is the moment it runs
+            property <bool> holding: self.hold && gt.pressed && self.can;
+            changed holding => { self.fill = 0; }
+            Timer {
+                interval: 50ms; running: go.holding && go.fill < 1;
+                triggered => {
+                    go.fill = min(1, go.fill + 0.025);
+                    if (go.fill > 0.999) { go.fill = 1; Shell.haptic(); MorphG.con-do("held", ""); }
                 }
-            ]
+            }
             background: self.plain ? (self.hold ? #3a0f0c : #ffffff) : #000000;
             border-color: self.hold ? #ff5449 : #ffffff; border-width: self.hold || !self.plain ? 1.5px : 0px;
             opacity: self.can ? 1 : 0.35;
@@ -1032,10 +1035,6 @@ export component MorphHome inherits Rectangle {
                     else if (cs.k == 2) { if (MorphG.con-state == "run") { MorphG.bot-touch("@IN stop"); } else { cs.kept = true; } }
                     else { MorphG.bot-touch("@IN read"); }
                 }
-            }
-            Timer {
-                interval: 2s; running: go.hold && gt.pressed && go.can;
-                triggered => { Shell.haptic(); MorphG.con-do("held", ""); }
             }
         }
         // a dot for each of Claude's sessions
