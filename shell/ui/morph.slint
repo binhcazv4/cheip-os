@@ -426,7 +426,8 @@ export component MorphHome inherits Rectangle {
 
     // what DeskBot does, in words (its sound bars come out of the eyes)
     if MorphG.bot-active && root.mode == 0 && MorphG.bot-state != 1 && MorphG.bot-state != 3 && !root.clock && !MorphG.peek: Text {
-        y: root.cy + root.eh + 52px; width: root.width; horizontal-alignment: center;
+        y: root.cy + root.eh + 70px;   // under the dot
+        width: root.width; horizontal-alignment: center;
         text: MorphG.bot-state == 2 ? @tr("thinking…") : MorphG.bot-state == 4 ? @tr("connecting…") : MorphG.bot-state == 5 ? @tr("can't reach DeskBot") : @tr("hold the eyes to talk");
         color: #5a5a5a; font-family: Theme.body; font-size: 14px;
     }
