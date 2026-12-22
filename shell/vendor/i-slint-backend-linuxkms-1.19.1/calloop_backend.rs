@@ -56,6 +56,30 @@ pub fn is_touch_dispatch() -> bool { false }
 #[cfg(not(feature = "libseat"))]
 pub(crate) mod console;
 
+/// Cheip OS: with the panel dark the shell's periodic timers (0.25 s, 0.5 s,
+/// 1 s, each with its own phase) woke the CPU 8 times a second only to find
+/// nothing to do. After 5 s of dark they all wait for the same whole second.
+/// Input, Wayland and other threads still wake the loop at once.
+fn quiet_timeout(next: Option<std::time::Duration>) -> Option<std::time::Duration> {
+    thread_local!(static DARK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+    if !crate::screen_blanked() {
+        DARK.with(|d| d.set(None));
+        return next;
+    }
+    let dark = DARK.with(|d| {
+        let t = d.get().unwrap_or_else(std::time::Instant::now);
+        d.set(Some(t));
+        t.elapsed()
+    });
+    let next = next?;
+    if dark < std::time::Duration::from_secs(5) || next.is_zero() {
+        return Some(next);
+    }
+    let end = (dark + next).as_nanos();
+    let grid = std::time::Duration::from_secs(1).as_nanos();
+    Some(std::time::Duration::from_nanos((end.div_ceil(grid) * grid - dark.as_nanos()) as u64))
+}
+
 #[derive(Clone)]
 struct Proxy {
     loop_signal: Arc<Mutex<Option<calloop::LoopSignal>>>,
@@ -443,7 +467,7 @@ impl i_slint_core::platform::Platform for Backend {
                     adapter.flush_unless_frame_follows()?;
                 };
 
-                let next_timeout = ctx.duration_until_next_timer_update();
+                let next_timeout = quiet_timeout(ctx.duration_until_next_timer_update());
                 event_loop
                     .dispatch(next_timeout, &mut loop_data)
                     .map_err(|e| format!("Error dispatch events: {e}"))?;
