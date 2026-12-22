@@ -563,6 +563,8 @@ impl Engine {
         let depth = 1.0 + side * (self.look[0].x / 24.0).clamp(-1.0, 1.0) * 0.07;
         w *= depth * self.vis.x;
         h *= depth * self.vis.x;
+        // over the sound bars the eyes grow upwards only
+        y -= (y + h / 2.0 - Self::cy(i) - eh / 2.0).max(0.0) * self.bars.x.clamp(0.0, 1.0);
         let mut r = w.min(h) * 0.34;
         // an app's window came back as one pill
         let m = self.merge.x;
@@ -802,7 +804,8 @@ impl Engine {
                     let from = (if n == 4 { mx } else { q.c.0 + k.signum() * (k.abs() - 2.5) * ew * 0.12 }, if n == 4 { cy + eh * 0.7 } else { q.c.1 + q.b.1 * 0.7 });
                     let to = (mx + k * 13.0 * u, cy + eh / 2.0 + 58.0);
                     let r = 3.2 * u * b.clamp(0.0, 1.1);
-                    let h = r + (1.5 + hh * fall) * u * b.clamp(0.0, 1.0);
+                    // (clear of the eyes above and of the dot below)
+                    let h = (r + (1.5 + hh * fall * 0.8) * u * b.clamp(0.0, 1.0)).min(46.0);
                     l.p.push(Piece { c: (mix(from.0, to.0, b), mix(from.1, to.1, b)), b: (r, h), r, k: ew * 0.5 * (b * (1.0 - b)).max(0.0) * 2.0, ..Default::default() });
                 }
             }
@@ -1217,6 +1220,28 @@ mod tests {
         assert!(rest(&mut e, &home()) < 120);
         e.blink();
         assert!(rest(&mut e, &home()) < 20);
+    }
+
+    /// however loud the voice is, the eyes and the sound bars stay apart
+    #[test]
+    fn eyes_clear_of_the_bars() {
+        for bot in [1, 3] {
+            for expr in [emotion("listening"), emotion("surprised"), 0] {
+                let mut e = Engine::default();
+                let i = Input { bot, expr, ..home() };
+                for k in 0..240 {
+                    e.voice(1.0);
+                    e.step(1.0 / 60.0, &i);
+                    if k < 90 {
+                        continue;
+                    }
+                    let l = &e.layers(&i)[0].p;
+                    let eyes = l[..2].iter().map(|p| p.c.1 + p.b.1).fold(0.0, f32::max);
+                    let bars = l[2..].iter().map(|p| p.c.1 - p.b.1).fold(f32::MAX, f32::min);
+                    assert!(l.len() == 11 && eyes + 4.0 < bars, "bot {bot} expr {expr}: eyes to {eyes}, bars from {bars}");
+                }
+            }
+        }
     }
 
     /// without animation: there at once, then one frame to show it and rest
