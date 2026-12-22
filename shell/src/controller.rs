@@ -793,6 +793,10 @@ pub fn on_key(k: crate::keys::Key) {
             volume_step(&ui, &mut s, -1);
             crate::ctl_morph::volume_key(&ui);
         }
+        crate::keys::Key::VolumeDownLong => {
+            drop(s);
+            crate::ctl_morph::stop_key(&ui);
+        }
         crate::keys::Key::Home => {
             // Screen off: wake it like a short press of power
             if s.screen_off {
@@ -953,6 +957,7 @@ fn set_arch_screen(ui: &AppWindow, st: &mut State, on: bool) {
     shell.set_controls_open(false);
     shell.set_output_open(false);
     shell.set_power_menu(false);
+    crate::ctl_morph::screen(on);
     if on {
         crate::keys::touch_activity();
         crate::ctl_bright::screen_on();

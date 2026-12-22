@@ -231,6 +231,116 @@ fn main() {
         return;
     }
 
+    // CHEIP_ONLY=console: DeskBot's console, and which touches count
+    if std::env::var("CHEIP_ONLY").is_ok_and(|v| v == "console") {
+        use cheip_shell::ctl_morph::{test_line, SENT};
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let m = ui.global::<cheip_shell::MorphG>();
+        m.set_active(true);
+        ctx.draw();
+        ctx.advance(1500);
+        shell.invoke_unlock();
+        ctx.advance(1200);
+        m.set_bot_active(true);
+        let sz = ui.window().size().to_logical(ui.window().scale_factor());
+        let (w, h) = (sz.width, sz.height);
+        let down = |x: f32, y: f32| ui.window().dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(x, y), button: PointerEventButton::Left });
+        let to = |x: f32, y: f32| ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+        let up = |x: f32, y: f32| ui.window().dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(x, y), button: PointerEventButton::Left });
+        let sent = || std::mem::take(&mut *SENT.lock().unwrap());
+        let (gx, by) = (w * 0.75, h - 72.0);
+        sent();
+        let ask = |id: &str, more: &str| format!(r#"@ASK {{"id":"{id}","place":"V50S · root","title":"Chạy lệnh","edit":true{more}}}"#);
+        test_line(&ui, &ask("a", r#","text":"systemctl restart cheip-shell","note":"""#));
+        for k in 0..6 {
+            ctx.advance(64);
+            ctx.shot(&format!("con-ask-{k}"));
+        }
+        down(gx, by); up(gx, by);
+        assert!(sent().is_empty(), "a tap in the first moment does not count");
+        ctx.advance(1500);
+        ctx.shot("con-ask");
+        down(gx, by); up(gx, by);
+        let s = sent();
+        assert!(s.len() == 1 && s[0].contains(r#""id":"a""#) && s[0].contains(r#""r":"yes""#), "{s:?}");
+        // held: a tap is not enough, and letting go early is not either
+        test_line(&ui, &ask("b", r#","text":"rm -rf /home/old/build","note":"xoá hoặc thay file","hold":true"#));
+        ctx.advance(1800);
+        down(gx, by); up(gx, by);
+        down(gx, by); ctx.advance(1200); ctx.shot("con-hold-half"); up(gx, by);
+        ctx.advance(1500);
+        assert!(sent().is_empty(), "not held long enough");
+        down(gx, by); ctx.advance(2300); up(gx, by);
+        let s = sent();
+        assert!(s.len() == 1 && s[0].contains(r#""held":true"#), "{s:?}");
+        // edited: goes back to be judged
+        down(w * 0.4, by); up(w * 0.4, by);
+        ctx.advance(500);
+        ctx.shot("con-edit");
+        down(gx, 64.0 + 96.0 + 200.0 + 48.0); up(gx, 64.0 + 96.0 + 200.0 + 48.0);
+        ctx.advance(300);
+        let s = sent();
+        assert!(s.len() == 1 && s[0].contains(r#""r":"edit""#) && s[0].contains("rm -rf"), "{s:?}");
+        // longer than the panel: read to the end first
+        let long: String = (0..90).map(|i| format!("- dòng cũ {i}\\n+ dòng mới {i}\\n")).collect();
+        test_line(&ui, &format!(r#"@ASK {{"id":"c","place":"Claude · v50s","title":"Sửa file","text":"src/main.rs\n\n{long}","note":"","all":"Cho sửa file cả phiên này","later":true}}"#));
+        ctx.advance(1800);
+        ctx.shot("con-long");
+        down(gx, by); up(gx, by);
+        assert!(sent().is_empty(), "not read to the end");
+        for _ in 0..14 {
+            down(w / 2.0, h * 0.7);
+            for k in 1..=8 { ctx.advance(16); to(w / 2.0, h * 0.7 - k as f32 * 45.0); }
+            up(w / 2.0, h * 0.7 - 360.0);
+            ctx.advance(400);
+        }
+        ctx.shot("con-long-end");
+        down(gx, by); up(gx, by);
+        let s = sent();
+        assert!(s.len() == 1 && s[0].contains(r#""id":"c""#), "{s:?}");
+        // sideways: no
+        down(w * 0.75, 230.0);
+        for k in 1..=8 { ctx.advance(16); to(w * 0.75 - k as f32 * 25.0, 230.0); }
+        up(w * 0.75 - 200.0, 230.0);
+        let s = sent();
+        assert!(s.len() == 1 && s[0].contains(r#""r":"no""#), "sideways is no: {s:?}");
+        test_line(&ui, r#"@ASK {"id":"d","place":"Claude · v50s","title":"Claude hỏi","text":"Bạn muốn lưu dữ liệu ở đâu?","note":"","later":true,"opts":[{"label":"SQLite","note":"một file, không cần máy chủ"},{"label":"JSON","note":"dễ đọc, chậm khi lớn"},{"label":"Để sau","note":""}]}"#);
+        ctx.advance(1800);
+        ctx.shot("con-choose");
+        down(gx, by); up(gx, by);
+        assert!(sent().is_empty(), "nothing chosen");
+        down(w / 2.0, 64.0 + 96.0 + 64.0 + 14.0 + 30.0 + 70.0); up(w / 2.0, 64.0 + 96.0 + 64.0 + 14.0 + 30.0 + 70.0);
+        ctx.advance(200);
+        down(gx, by); up(gx, by);
+        println!("choose: {:?}", sent());
+        ctx.shot("con-chosen");
+        test_line(&ui, "@ASKEND");
+        ctx.advance(1500);
+        ctx.shot("con-gone");
+        test_line(&ui, r#"@RUN {"place":"V50S · root","text":"df -h /","out":"Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda21      110G   41G   64G  40% /","state":"ok","secs":4}"#);
+        ctx.advance(1500);
+        ctx.shot("con-result");
+        ctx.advance(4500);
+        ctx.shot("con-result-gone");
+        test_line(&ui, r#"@CLD {"cur":"2","list":[{"sid":"1","name":"v50s","state":"done","detail":"","say":"","text":"Đã sửa lỗi bộ nhớ đệm trong ba tệp.\nKiểm thử: 108 đạt."},{"sid":"2","name":"deskbot","state":"work","detail":"đang sửa main.rs","say":"","text":""},{"sid":"3","name":"web","state":"wait","detail":"Chạy lệnh?","say":"","text":""}]}"#);
+        ctx.advance(900);
+        ctx.shot("claude-line");
+        m.set_con(3);
+        ctx.advance(1500);
+        ctx.shot("claude-view");
+        down(w * 0.3, 190.0);
+        for k in 1..=8 { ctx.advance(16); to(w * 0.3 + k as f32 * 25.0, 190.0); }
+        up(w * 0.3 + 200.0, 190.0);
+        ctx.advance(300);
+        ctx.shot("claude-view-prev");
+        println!("turn: {:?}", sent());
+        m.set_con(0);
+        ctx.advance(1000);
+        m.set_want(2);
+        ctx.advance(1000);
+        ctx.shot("con-controls");
+        return;
+    }
     // CHEIP_ONLY=morphemo, morphemo2: every expression, one by one
     // (DeskBot's path), in two halves
     let half = std::env::var("CHEIP_ONLY").unwrap_or_default();

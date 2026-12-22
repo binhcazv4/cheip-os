@@ -5,6 +5,8 @@
 pub enum Key {
     VolumeUp,
     VolumeDown,
+    /// held for a second and a half: DeskBot stops all it is doing
+    VolumeDownLong,
     Power,
     PowerLong,
     /// Power and volume down together: a screenshot
@@ -175,6 +177,17 @@ pub fn listen<F: Fn(Key) + Send + Sync + Clone + 'static>(on_key: F) {
                         POWER_HELD.fetch_or(0x8000_0000, SeqCst);
                         on_key(Key::Screenshot);
                         continue;
+                    }
+                    if ev.value == 1 {
+                        static PRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        let id = PRESS.fetch_add(1, SeqCst) + 1;
+                        let on_key = on_key.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(1500));
+                            if VOLDOWN_DOWN.load(SeqCst) && PRESS.load(SeqCst) == id && !POWER_DOWN.load(SeqCst) {
+                                on_key(Key::VolumeDownLong);
+                            }
+                        });
                     }
                     if ev.value == 2 && POWER_DOWN.load(SeqCst) {
                         continue;

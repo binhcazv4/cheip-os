@@ -11,12 +11,15 @@ import { Theme } from "theme.slint";
 import { Sys, Shell, Audio, Phone, AppEntry, RecentItem, NotifItem } from "data.slint";
 import { Icon, Icons, AppIcon } from "components.slint";
 
+// DeskBot's console: an answer to choose, a Claude Code session on the computer
+export struct ConOpt { label: string, note: string, on: bool }
+export struct ClaudeRow { sid: string, name: string, state: string, detail: string, text: string }
+
 export global MorphG {
-    // the eyes are the home (saved; off = the classic home)
+    // the eyes are the home (always, on the phones that have them)
     in-out property <bool> active: false;
     // eco: no animation at all, instant changes (also with Battery Saver)
     in-out property <bool> eco: false;
-    callback set-active(bool);
     callback set-eco(bool);
     // the surface to show: set by the shell (recents from the gesture bar)
     in-out property <int> want: -1;
@@ -41,6 +44,35 @@ export global MorphG {
     // the eyes become a password field over the keyboard
     in property <bool> pass-open: false;
     in property <string> pass-prompt: "";
+    // DeskBot's console: 0 none, 1 it asks before it does something,
+    // 2 a command runs or has run, 3 what Claude said
+    in-out property <int> con: 0;
+    // (still what it was while the surface goes away)
+    in-out property <int> con-last: 0;
+    in property <int> con-rev: 0;
+    in property <string> con-id;
+    in property <string> con-place;
+    in property <string> con-title;
+    in property <string> con-text;
+    in property <string> con-note;
+    in property <bool> con-hold: false;
+    in property <bool> con-edit: false;
+    in property <bool> con-many: false;
+    in property <bool> con-later: false;
+    in property <string> con-all;
+    in property <[ConOpt]> con-opts;
+    in property <string> con-out;
+    in property <string> con-state;
+    in property <int> con-secs: 6;
+    callback con-do(string, string);
+    callback con-pick(int);
+    in property <[ClaudeRow]> claude;
+    in-out property <int> claude-cur: 0;
+    in property <bool> claude-wait: false;
+    in property <bool> claude-work: false;
+    in property <string> claude-line;
+    // (px) told to the engine: the eyes become exactly this panel
+    in-out property <float> panel-h: 72;
 
     // ---- between this interface and the engine (src/ctl_morph.rs) --------
     // told to the engine; each change is followed by kick()
@@ -108,6 +140,8 @@ export component MorphHome inherits Rectangle {
         : MorphG.bot-active && MorphG.bot-state == 2 ? 15
         : MorphG.bot-active && MorphG.bot-state == 4 ? 42
         : MorphG.bot-active && MorphG.bot-state == 5 ? 24
+        : MorphG.bot-active && MorphG.bot-state == 0 && MorphG.claude-wait ? 39
+        : MorphG.bot-active && MorphG.bot-state == 0 && MorphG.claude-work ? 41
         : MorphG.bot-active ? MorphG.emo
         : Sys.charging ? 44
         : Sys.has-battery && Sys.battery <= 15 ? 21
@@ -158,7 +192,7 @@ export component MorphHome inherits Rectangle {
     property <float> p <=> MorphG.p;
     property <bool> dragging <=> MorphG.dragging;
     changed mode => { if (root.mode == 0) { root.apps-scroll = 0px; } MorphG.trace("mode " + root.mode + " p " + root.p); }
-    changed home-req => { MorphG.trace("home-req"); root.go-home(); }
+    changed home-req => { MorphG.trace("home-req"); root.con-leave(); root.go-home(); }
     property <int> home-req: MorphG.home-req;
     property <int> want: MorphG.want;
     changed want => {
@@ -172,11 +206,25 @@ export component MorphHome inherits Rectangle {
         if (root.pass) { root.open(5); pw.text = ""; pw.focus(); }
         else { pw.clear-focus(); root.go-home(); }
     }
+    // DeskBot's console opens over whatever the eyes were
+    property <int> con: MorphG.con;
+    changed con => {
+        if (root.con != 0) { MorphG.con-last = root.con; if (root.awake) { root.open(6); } }
+        else if (root.mode == 6) { root.go-home(); }
+    }
+    // Home or back with a question open: Claude's waits, any other is a no
+    function con-leave() {
+        if (root.mode != 6) { return; }
+        if (MorphG.con == 1) { MorphG.con-do("later", ""); }
+        MorphG.con = 0;
+    }
     changed awake => {
         MorphG.trace("awake " + (root.awake ? "1" : "0"));
         if (!root.awake) { root.mode = 0; root.dragging = false; MorphG.open = false; root.clock = false; }
         MorphG.shown = root.awake;
         MorphG.showing();
+        // what DeskBot asked in the dark, or under an app
+        if (root.awake && MorphG.con != 0) { root.open(6); }
         // late at night the eyes wake up as two moons
         if (root.awake && root.night && !MorphG.bot-active) { root.react(45, 1.8s); }
     }
@@ -239,7 +287,7 @@ export component MorphHome inherits Rectangle {
     property <int> warm: 0;
     warm-timer := Timer {
         interval: root.warm == 0 ? 2.5s : 60ms; running: false;
-        triggered => { root.warm += 1; if (root.warm > 5) { root.warm = -1; self.running = false; } }
+        triggered => { root.warm += 1; if (root.warm > 6) { root.warm = -1; self.running = false; } }
     }
     pure function shows(m: int) -> bool { return (root.mode == m && root.real > 0) || root.warm == m; }
     pure function alpha(m: int) -> float { return root.mode == m ? root.real : 0.004; }
@@ -302,7 +350,7 @@ export component MorphHome inherits Rectangle {
         }
     }
     function g-move(x: length, y: length) {
-        if (root.holding || root.mode == 5) { return; }
+        if (root.holding || root.mode >= 5) { return; }
         let dx = x - root.sx;
         let dy = y - root.sy;
         if (root.scrolling) {
@@ -359,7 +407,7 @@ export component MorphHome inherits Rectangle {
         MorphG.kick();
     }
     function g-click() {
-        if (root.decided || root.holding || root.mode == 5) { return; }
+        if (root.decided || root.holding || root.mode >= 5) { return; }
         if (root.mode != 0) { root.go-home(); return; }
         root.affection = min(1, root.affection + 0.05);
         if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
@@ -430,6 +478,22 @@ export component MorphHome inherits Rectangle {
         width: root.width; horizontal-alignment: center;
         text: MorphG.bot-state == 2 ? @tr("thinking…") : MorphG.bot-state == 4 ? @tr("connecting…") : MorphG.bot-state == 5 ? @tr("can't reach DeskBot") : @tr("hold the eyes to talk");
         color: #5a5a5a; font-family: Theme.body; font-size: 14px;
+    }
+    // Claude Code on the computer: who works or waits, and a dot for each
+    if MorphG.bot-active && root.mode == 0 && MorphG.claude.length > 0 && !root.clock && !MorphG.peek && !root.call: Rectangle {
+        y: root.cy + root.eh + 104px; width: root.width; height: 72px;
+        Text {
+            x: root.pad; y: 6px; width: root.width - 2 * root.pad; horizontal-alignment: center; overflow: elide;
+            text: MorphG.claude-line != "" ? MorphG.claude-line : "Claude đã xong";
+            color: MorphG.claude-wait ? #ffffff : #8a8a8a; font-family: Theme.body; font-size: 14px;
+        }
+        for c[i] in MorphG.claude: Rectangle {
+            property <length> pitch: 18px;
+            x: root.width / 2 - MorphG.claude.length * self.pitch / 2 + i * self.pitch + (self.pitch - self.width) / 2; y: 38px;
+            width: i == MorphG.claude-cur ? 14px : 8px; height: 8px; border-radius: 4px;
+            background: c.state == "wait" ? #ffb300 : c.state == "fail" ? #ff5449 : c.state == "work" ? #ffffff : #5a5a5a;
+        }
+        TouchArea { clicked => { if (MorphG.claude-wait) { MorphG.bot-touch("@IN asks"); } else { MorphG.con = 3; } } }
     }
     if root.call && root.mode == 0: Text {
         y: root.cy + root.eh + 70px; width: root.width; horizontal-alignment: center;
@@ -580,7 +644,7 @@ export component MorphHome inherits Rectangle {
         for o[j] in [
             { label: @tr("Eco eyes"), on: MorphG.eco },
             { label: @tr("DeskBot"), on: MorphG.bot-active },
-            { label: @tr("Classic home"), on: false },
+            { label: "Claude", on: MorphG.con == 3 },
             { label: @tr("Power"), on: false },
         ]: Rectangle {
             x: root.pad + mod(j, 2) * (parent.lw / 2 + 6px); y: parent.orow + floor(j / 2) * 60px;
@@ -594,7 +658,7 @@ export component MorphHome inherits Rectangle {
                 clicked => {
                     if (j == 0) { MorphG.set-eco(!MorphG.eco); }
                     else if (j == 1) { MorphG.open-deskbot(); root.go-home(); }
-                    else if (j == 2) { root.go-home(); MorphG.set-active(false); }
+                    else if (j == 2) { if (MorphG.claude.length > 0) { MorphG.con = 3; } else { root.go-home(); if (!MorphG.bot-active) { MorphG.open-deskbot(); } } }
                     else { root.go-home(); Shell.power-menu = true; }
                 }
             }
@@ -751,6 +815,237 @@ export component MorphHome inherits Rectangle {
             border-color: #ffffff; border-width: 1.5px;
             Text { text: @tr("Clear all"); color: #ffffff; font-family: Theme.body; font-size: 14px; }
             TouchArea { clicked => { Shell.clear-notifications(); root.react(31, 900ms); root.go-home(); } }
+        }
+    }
+
+    // ---- 6: DeskBot's console --------------------------------------------
+    // The left eye is the panel with the command, the right one the button
+    // that runs it (Engine::target 6: the same numbers). What runs is what
+    // is written here, after a touch here: DeskBot takes nothing else
+    if root.warm == 6 || MorphG.con != 0 || root.mode == 6: cs := Rectangle {
+        visible: root.shows(6);
+        opacity: root.alpha(6);
+        width: root.width; height: root.height;
+        property <int> k: MorphG.con-last;
+        property <int> rev: MorphG.con-rev;
+        // the surface has just come: a tap meant for something else is not an answer
+        property <bool> ready: false;
+        property <bool> typing: false;
+        property <bool> other: false;
+        property <bool> kept: false;
+        property <length> ptop: root.top + 96px;
+        property <length> btop: root.height - root.inset - 104px;
+        property <bool> asks: cs.k == 1;
+        property <bool> choose: cs.asks && MorphG.con-opts.length > 0;
+        property <length> room: self.btop - self.ptop - 20px - (cs.asks && MorphG.con-all != "" ? 62px : 0px);
+        property <length> want: body.preferred-height + 40px;
+        property <length> ph: cs.typing ? min(200px, self.room) : max(64px, min(self.want, cs.choose ? self.room * 0.45 : self.room));
+        property <bool> all-read: cs.typing || fl.content-height <= fl.height + 4px || fl.content-y - 24px <= fl.height - fl.content-height || cs.k != 1 || self.was-end;
+        property <bool> was-end: false;
+        property <int> chosen: 0;
+        changed ph => { MorphG.panel-h = self.ph / 1px; MorphG.kick(); }
+        changed rev => { self.renew(); }
+        changed k => { self.renew(); MorphG.kick(); }
+        init => { self.renew(); MorphG.panel-h = self.ph / 1px; }
+        function renew() {
+            self.ready = false; cs.typing = false; self.other = false; self.kept = false; self.was-end = false; self.chosen = 0;
+            fl.content-y = 0; ed.clear-focus();
+            guard.running = true; guard.restart();
+        }
+        guard := Timer {
+            interval: 700ms; running: false;
+            triggered => { if (root.mode == 6 && root.real >= 1) { self.running = false; cs.ready = true; } }
+        }
+        // a result goes by itself, unless it was touched
+        Timer {
+            interval: MorphG.con-secs * 1s; running: cs.k == 2 && MorphG.con-state != "run" && !cs.kept && root.awake;
+            triggered => { MorphG.con = 0; root.react(MorphG.con-state == "ok" ? 1 : 10, 900ms); }
+        }
+        function at() -> int { return min(MorphG.claude-cur, MorphG.claude.length - 1); }
+        function turn(d: int) {
+            let n = MorphG.claude.length;
+            if (n < 2) { return; }
+            let to = mod(self.at() + d + n, n);
+            MorphG.claude-cur = to;
+            fl.content-y = 0;
+            MorphG.bot-touch("@IN claude " + MorphG.claude[to].sid);
+        }
+        TouchArea { }
+        Text {
+            x: root.pad; y: root.top - 14px; width: root.width - 2 * root.pad - 90px; overflow: elide;
+            text: cs.k == 3 ? "Claude" : MorphG.con-place;
+            color: #8a8a8a; font-family: Theme.body; font-size: 14px;
+        }
+        Text {
+            x: root.pad; y: root.top + 8px; width: root.width - 2 * root.pad; overflow: elide;
+            text: cs.k == 1 ? MorphG.con-title
+                : cs.k == 2 ? (MorphG.con-state == "run" ? "Đang chạy…" : MorphG.con-state == "ok" ? "Xong" : "Không thành công")
+                : MorphG.claude.length > 0 ? MorphG.claude[cs.at()].name : "";
+            color: #ffffff; font-family: Theme.display; font-size: 26px; font-weight: 700;
+        }
+        Text {
+            x: root.pad; y: root.top + 48px; width: root.width - 2 * root.pad; height: 40px; wrap: word-wrap; overflow: elide;
+            text: cs.k == 1 ? MorphG.con-note : cs.k == 2 ? MorphG.con-text : MorphG.claude.length > 0 ? MorphG.claude[cs.at()].detail : "";
+            color: cs.k == 1 && MorphG.con-hold ? #ff5449 : #8a8a8a; font-family: cs.k == 2 ? "DejaVu Sans Mono" : Theme.body; font-size: 14px;
+        }
+        if cs.asks && MorphG.con-later: Rectangle {
+            x: root.width - root.pad - 84px; y: root.top - 24px; width: 84px; height: 36px;
+            Text { x: parent.width - self.width; text: "Để sau"; color: #ffffff; font-family: Theme.body; font-size: 15px; }
+            TouchArea { clicked => { MorphG.con-do("later", ""); } }
+        }
+        Rectangle {
+            x: root.pad; y: cs.ptop; width: root.width - 2 * root.pad; height: cs.ph; border-radius: min(28px, self.height / 2); clip: true;
+            background: cs.asks ? #ffffff : #000000;
+            border-color: #ffffff; border-width: cs.asks ? 0px : 1.5px;
+            fl := Flickable {
+                x: 22px; y: 14px; width: parent.width - 44px; height: parent.height - 28px;
+                visible: !cs.typing;
+                content-width: self.width; content-height: max(self.height, body.preferred-height + 12px);
+                interactive: self.content-height > self.height;
+                flicked => { cs.kept = true; if (self.content-y - 24px <= self.height - self.content-height) { cs.was-end = true; } }
+                TouchArea {
+                    width: fl.width; height: fl.content-height;
+                    // sideways: no to a question, the next of Claude's sessions
+                    property <bool> done: false;
+                    pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { self.done = false; cs.kept = true; } }
+                    moved => {
+                        let dx = self.mouse-x - self.pressed-x;
+                        if (!self.done && abs(dx) > 110px && abs(self.mouse-y - self.pressed-y) < 60px && !cs.typing) {
+                            self.done = true;
+                            if (cs.k == 3) { cs.turn(dx < 0 ? 1 : -1); }
+                            else if (cs.k == 2) { MorphG.con = 0; }
+                            else if (cs.ready) { MorphG.con-do("no", ""); }
+                        }
+                    }
+                }
+                body := Text {
+                    x: 0; y: 6px; width: fl.width; wrap: cs.k == 3 ? word-wrap : char-wrap;
+                    text: cs.k == 1 ? MorphG.con-text : cs.k == 2 ? (MorphG.con-out == "" ? "…" : MorphG.con-out)
+                        : MorphG.claude.length > 0 ? (MorphG.claude[min(MorphG.claude-cur, MorphG.claude.length - 1)].text != "" ? MorphG.claude[min(MorphG.claude-cur, MorphG.claude.length - 1)].text : "Claude chưa có câu trả lời") : "";
+                    color: cs.k == 1 ? #000000 : #ffffff;
+                    font-family: cs.k == 3 || (cs.k == 1 && MorphG.con-opts.length > 0) ? Theme.body : "DejaVu Sans Mono";
+                    font-size: cs.k == 3 || (cs.k == 1 && MorphG.con-opts.length > 0) ? 17px : cs.k == 1 && MorphG.con-text != "" && self.width > 0px && MorphG.con-edit ? 18px : 14px;
+                }
+            }
+            ed := TextInput {
+                x: 22px; y: 18px; width: parent.width - 44px; height: parent.height - 36px;
+                visible: cs.typing;
+                wrap: char-wrap; single-line: false;
+                color: #000000; font-size: 17px; font-family: cs.other ? Theme.body : "DejaVu Sans Mono";
+            }
+        }
+        if !cs.typing && !cs.all-read: Text {
+            y: cs.ptop + cs.ph + 2px; width: root.width; horizontal-alignment: center;
+            text: "kéo xuống để đọc hết"; color: #8a8a8a; font-family: Theme.body; font-size: 12px;
+        }
+        // Claude's answers to choose from
+        if cs.choose && !cs.typing: Flickable {
+            x: root.pad; y: cs.ptop + cs.ph + 14px; width: root.width - 2 * root.pad; height: cs.btop - self.y - 14px;
+            content-height: MorphG.con-opts.length * 70px;
+            for o[i] in MorphG.con-opts: Rectangle {
+                y: i * 70px; width: parent.width; height: 62px; border-radius: 31px;
+                background: o.on ? #ffffff : #000000; border-color: #ffffff; border-width: 1.5px;
+                Text {
+                    x: 24px; y: o.note == "" ? 20px : 11px; width: parent.width - 48px; overflow: elide;
+                    text: o.label; color: o.on ? #000000 : #ffffff; font-family: Theme.body; font-size: 16px; font-weight: 600;
+                }
+                Text {
+                    x: 24px; y: 33px; width: parent.width - 48px; overflow: elide;
+                    text: o.note; color: o.on ? #4a4a4a : #8a8a8a; font-family: Theme.body; font-size: 13px;
+                }
+                TouchArea { clicked => { MorphG.con-pick(i); cs.chosen = 1; } }
+            }
+        }
+        if cs.asks && MorphG.con-all != "" && !cs.typing: Rectangle {
+            x: root.pad; y: cs.btop - 62px; width: root.width - 2 * root.pad; height: 50px; border-radius: 25px;
+            border-color: #ffffff; border-width: 1.5px;
+            Text { text: MorphG.con-all; color: #ffffff; font-family: Theme.body; font-size: 15px; }
+            TouchArea { clicked => { if (cs.ready && cs.all-read) { MorphG.con-do("all", ""); } } }
+        }
+        // left: no / close / other words
+        property <length> by: cs.typing ? self.ptop + self.ph + 16px : self.btop;
+        property <bool> third: cs.asks && (MorphG.con-edit || cs.choose) && !cs.typing;
+        property <length> half: root.width / 2 - root.pad - 6px;
+        Rectangle {
+            x: root.pad; y: cs.by; height: 64px; border-radius: 32px;
+            width: cs.third ? cs.half / 2 - 4px : cs.half;
+            border-color: #ffffff; border-width: 1.5px;
+            Text {
+                text: cs.typing ? "Quay lại" : cs.k == 1 ? "Không" : cs.k == 2 ? (MorphG.con-state == "run" ? "Ẩn" : "Đóng")
+                    : MorphG.claude.length > 0 && MorphG.claude[cs.at()].state == "work" ? "Dừng" : "Mở trên máy tính";
+                color: #ffffff; font-family: Theme.body; font-size: cs.third ? 14px : 16px;
+            }
+            TouchArea {
+                clicked => {
+                    if (cs.typing) { cs.typing = false; cs.other = false; ed.clear-focus(); }
+                    else if (cs.k == 1) { if (cs.ready) { MorphG.con-do("no", ""); } }
+                    else if (cs.k == 2) { MorphG.con = 0; }
+                    else if (MorphG.claude.length > 0 && MorphG.claude[cs.at()].state == "work") { MorphG.bot-touch("@IN halt"); }
+                    else { MorphG.bot-touch("@IN pc"); MorphG.con = 0; }
+                }
+            }
+        }
+        if cs.third: Rectangle {
+            x: root.pad + cs.half / 2 + 4px; y: cs.by; width: cs.half / 2 - 4px; height: 64px; border-radius: 32px;
+            border-color: #ffffff; border-width: 1.5px;
+            Text { text: cs.choose ? "Khác…" : "Sửa"; color: #ffffff; font-family: Theme.body; font-size: 14px; }
+            TouchArea {
+                clicked => {
+                    cs.other = cs.choose;
+                    ed.text = cs.choose ? "" : MorphG.con-text;
+                    cs.typing = true;
+                    ed.focus();
+                }
+            }
+        }
+        // right: do it. What may lose data is held for two seconds
+        go := Rectangle {
+            x: root.width / 2 + 6px; y: cs.by; width: cs.half; height: 64px; border-radius: 32px; clip: true;
+            property <bool> can: cs.typing ? ed.text != "" : cs.k == 1 ? cs.ready && cs.all-read && (!cs.choose || cs.chosen > 0) : true;
+            property <bool> hold: cs.k == 1 && MorphG.con-hold && !cs.typing;
+            property <bool> plain: cs.k == 1;
+            property <float> fill: 0;
+            states [
+                holding when self.hold && gt.pressed && self.can: {
+                    fill: 1;
+                    in { animate fill { duration: 2000ms; } }
+                    out { animate fill { duration: 160ms; } }
+                }
+            ]
+            background: self.plain ? (self.hold ? #3a0f0c : #ffffff) : #000000;
+            border-color: self.hold ? #ff5449 : #ffffff; border-width: self.hold || !self.plain ? 1.5px : 0px;
+            opacity: self.can ? 1 : 0.35;
+            if go.hold: Rectangle { x: 0; width: parent.width * go.fill; height: parent.height; background: #ff5449; }
+            Text {
+                text: cs.typing ? "Xong" : cs.k == 1 ? (cs.choose ? "Trả lời" : go.hold ? "Giữ để chạy" : "Cho phép")
+                    : cs.k == 2 ? (MorphG.con-state == "run" ? "Dừng" : "Giữ lại") : "Đọc to";
+                color: go.plain && !go.hold ? #000000 : #ffffff; font-family: Theme.body; font-size: 17px; font-weight: 700;
+            }
+            gt := TouchArea {
+                clicked => {
+                    if (!go.can || go.hold) { return; }
+                    if (cs.typing) {
+                        MorphG.con-do(cs.other ? "other" : "edit", ed.text);
+                        cs.typing = false; ed.clear-focus();
+                    }
+                    else if (cs.k == 1) { MorphG.con-do(cs.choose ? "opts" : "yes", ""); }
+                    else if (cs.k == 2) { if (MorphG.con-state == "run") { MorphG.bot-touch("@IN stop"); } else { cs.kept = true; } }
+                    else { MorphG.bot-touch("@IN read"); }
+                }
+            }
+            Timer {
+                interval: 2s; running: go.hold && gt.pressed && go.can;
+                triggered => { Shell.haptic(); MorphG.con-do("held", ""); }
+            }
+        }
+        // a dot for each of Claude's sessions
+        if cs.k == 3 && MorphG.claude.length > 1: Rectangle {
+            y: cs.btop - 24px; height: 8px; width: root.width;
+            for c[i] in MorphG.claude: Rectangle {
+                x: root.width / 2 - MorphG.claude.length * 9px + i * 18px + (18px - self.width) / 2;
+                width: i == MorphG.claude-cur ? 14px : 8px; height: 8px; border-radius: 4px;
+                background: c.state == "wait" ? #ffb300 : c.state == "fail" ? #ff5449 : i == MorphG.claude-cur ? #ffffff : #5a5a5a;
+            }
         }
     }
 

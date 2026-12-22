@@ -9,8 +9,8 @@ import { FilesApp } from "files.slint";
 import { StoreApp, ArchStoreApp } from "store.slint";
 import { AppOptsPage } from "appopts.slint";
 import { DetoxApp, DetoxHome } from "detox.slint";
-import { MorphG, MorphHome } from "morph.slint";
-export { MorphG }
+import { MorphG, MorphHome, ConOpt, ClaudeRow } from "morph.slint";
+export { MorphG, ConOpt, ClaudeRow }
 import { WebBar, WebTop, WebAddress, WebTabs, WebMenu, WebHomeSheet, WebSelBar } from "webchrome.slint";
 import { TwentyApp, TowerApp } from "games.slint";
 import { WeatherApp } from "weather.slint";
@@ -176,7 +176,9 @@ export component AppWindow inherits Window {
     cache-rendering-hint: Shell.rotating;
     animate transform-rotation { duration: Shell.rot-snap ? 0ms : 360ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
     animate transform-scale { duration: Shell.rot-snap ? 0ms : 360ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
-    home := HomeScreen {
+    // the classic home: not even built where the eyes are the home
+    property <bool> home-shown: root.awake && !(Shell.app-open && !root.dragging && (Theme.lite || (host.t > 0.999 && host.dp < 0.001))) && !(DetoxG.active && !Shell.app-open) && !MorphG.active;
+    if !MorphG.active: HomeScreen {
         width: root.width; height: root.height; inset: root.bottom-h; inset-r: root.side-w;
         shown: Shell.screen == ScreenId.home && !Shell.app-open;
         app-closing: host.t > 0.02;
@@ -184,7 +186,7 @@ export component AppWindow inherits Window {
         // covers it, and a translucent home is a full-screen layer to blend.
         // Lite hides it at once; on the GPU only once the window has fully grown
         // and is not being dragged or easing back from a drag
-        visible: root.awake && !(Shell.app-open && !root.dragging && (Theme.lite || (host.t > 0.999 && host.dp < 0.001))) && !(DetoxG.active && !Shell.app-open) && !root.morph-on;
+        visible: rotwrap.home-shown;
         // No scaling of the home while an app opens or closes: a scale that
         // changes every frame makes Skia rasterize every label and icon again
         // at a new size, on the CPU (open and close at about 5 fps, 0.4.93).
@@ -209,7 +211,7 @@ export component AppWindow inherits Window {
         property <float> a: (Shell.app-open || Shell.screen == ScreenId.switcher) ? 0.85 * (1 - root.drag-p) : 0;
         animate a { duration: root.dragging ? 0ms : Theme.slow; easing: Theme.ease; }
         background: Theme.surface.with-alpha(self.a);
-        visible: self.a > 0.01 && home.visible;
+        visible: self.a > 0.01 && rotwrap.home-shown;
     }
 
     // Below the app window: the window shrinks over it into its card

@@ -216,6 +216,9 @@ pub struct Input {
     pub scroll: f32,
     pub recents: usize,
     pub notifs: usize,
+    /// DeskBot's console: the panel's height, and whether it is an outline
+    pub panel: f32,
+    pub panel_line: bool,
 }
 
 /// One piece: a box (centre, half size, corner, turn) mixed with up to two shapes
@@ -656,6 +659,10 @@ impl Engine {
             }
             // every piece flows into one field
             5 => R { x: PAD, y: TOP + 150.0, w: fw, h: 64.0, r: 32.0, line: 0.0 },
+            // DeskBot's console: the left eye becomes the lines of the
+            // command, the right one the button that runs it
+            6 if j < 4 => R { x: PAD, y: TOP + 96.0, w: fw, h: i.panel.max(64.0), r: 28.0, line: if i.panel_line { 1.5 } else { 0.0 } },
+            6 => R { x: i.w / 2.0 + 6.0, y: i.h - i.inset - 104.0, w: i.w / 2.0 - PAD - 6.0, h: 64.0, r: 32.0, line: if i.panel_line { 1.5 } else { 0.0 } },
             // nothing there: a short line over the words
             _ => R { x: i.w / 2.0 - 24.0, y: TOP + 62.0, w: 48.0, h: 6.0, r: 3.0, line: 0.0 },
         }
@@ -1177,7 +1184,7 @@ mod tests {
     use super::*;
 
     fn home() -> Input {
-        Input { w: 432.0, h: 936.0, time: "20:47".into(), sliders: [0.6, 0.4], toggles: vec![true, false, true, false, false, true], apps: 20, recents: 3, notifs: 2, ..Default::default() }
+        Input { w: 432.0, h: 936.0, time: "20:47".into(), sliders: [0.6, 0.4], toggles: vec![true, false, true, false, false, true], apps: 20, recents: 3, notifs: 2, panel: 180.0, ..Default::default() }
     }
     /// frames until nothing moves; panics if it never rests
     fn rest(e: &mut Engine, i: &Input) -> usize {
@@ -1197,6 +1204,10 @@ mod tests {
                 let r = Engine::target(j, 2, &i);
                 assert!(r.x >= 0.0 && r.x + r.w <= w && r.y + r.h <= h, "piece {j} leaves {w}x{h}");
             }
+            // DeskBot's console: the command stays clear of its buttons
+            let i = Input { panel: h - 160.0 - 124.0, ..i };
+            let (a, b) = (Engine::target(0, 6, &i), Engine::target(4, 6, &i));
+            assert!(a.x + a.w <= w && a.y + a.h < b.y && b.y + b.h < h && b.x + b.w <= w);
         }
     }
 
@@ -1366,7 +1377,7 @@ mod tests {
     #[test]
     fn no_jumps_under_the_finger() {
         let mut buf = Vec::new();
-        for m in 1..=5 {
+        for m in 1..=6 {
             let mut e = Engine::default();
             let mut last = None;
             // up to where the real surface has taken over
