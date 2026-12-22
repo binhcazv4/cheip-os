@@ -30,6 +30,8 @@ export global MorphG {
     in property <int> emo: 0;
     callback bot-touch(string);
     callback open-deskbot();
+    // testing: each change of surface, with why (only with /run/cheip-morph.trace)
+    callback trace(string);
     // a short reaction from the system (index in the expression table);
     // each change of ping plays it once
     in property <int> ping: 0;
@@ -127,8 +129,8 @@ export component MorphHome inherits Rectangle {
     changed p => {
         if (root.p <= 0.001 && !root.dragging) { root.mode = 0; MorphG.surface = 0; root.apps-scroll = 0px; }
     }
-    changed mode => { MorphG.surface = root.mode; }
-    changed home-req => { root.go-home(); }
+    changed mode => { MorphG.surface = root.mode; MorphG.trace("mode " + root.mode + " p " + root.p); }
+    changed home-req => { MorphG.trace("home-req"); root.go-home(); }
     property <int> home-req: MorphG.home-req;
     property <int> want: MorphG.want;
     changed want => {
@@ -142,7 +144,8 @@ export component MorphHome inherits Rectangle {
         if (root.pass) { root.open(5); pw.text = ""; pw.focus(); }
         else { pw.clear-focus(); root.go-home(); }
     }
-    changed awake => { if (!root.awake) { root.mode = 0; root.p = 0; root.dragging = false; } }
+    changed awake => {
+        MorphG.trace("awake " + (root.awake ? "1" : "0")); if (!root.awake) { root.mode = 0; root.p = 0; root.dragging = false; } }
 
     public function open(m: int) {
         root.dragging = false;
@@ -150,12 +153,14 @@ export component MorphHome inherits Rectangle {
         root.p = 1;
     }
     function go-home() {
+        MorphG.trace("go-home from " + root.mode);
         root.dragging = false;
         root.p = 0;
         root.look-x = 0px;
         root.look-y = 0px;
     }
     function release() {
+        MorphG.trace("release p " + root.p);
         root.dragging = false;
         root.look-x = 0px;
         root.look-y = 0px;

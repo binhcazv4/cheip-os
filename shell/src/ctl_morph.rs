@@ -187,6 +187,15 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
             let _ = std::process::Command::new("/usr/bin/deskbot-v50s").arg("--morph-toggle").status();
         });
     });
+    m.on_trace(|t| {
+        if std::path::Path::new("/run/cheip-morph.trace").exists() {
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/run/cheip-morph.log") {
+                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                let _ = writeln!(f, "{ms} {t}");
+            }
+        }
+    });
     serve(ui.as_weak());
 
     // system events become short expressions; a cheap look every 3 s,
