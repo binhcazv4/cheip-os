@@ -793,7 +793,7 @@ pub fn on_key(k: crate::keys::Key) {
             volume_step(&ui, &mut s, -1);
             crate::ctl_morph::volume_key(&ui);
         }
-        crate::keys::Key::VolumeDownLong => {
+        crate::keys::Key::VolumeDownLong | crate::keys::Key::Stop => {
             drop(s);
             crate::ctl_morph::stop_key(&ui);
         }
@@ -2919,6 +2919,27 @@ pub fn planned_restart() -> ! {
 
 const TIMEOUTS: [u64; 6] = [15, 30, 60, 120, 300, 0];
 
+/// Every ten seconds from the main loop: "still alive". systemd starts the
+/// interface again when this stops for 90 s: with broken keys nobody can
+/// (the time comes from here, so an older build is not killed for its silence)
+fn heartbeat() {
+    #[cfg(target_os = "linux")]
+    {
+        thread_local! {
+            static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+            static SOCK: Option<(std::os::unix::net::UnixDatagram, String)> = std::env::var("NOTIFY_SOCKET").ok()
+                .filter(|p| p.starts_with('/'))
+                .and_then(|p| Some((std::os::unix::net::UnixDatagram::unbound().ok()?, p)));
+        }
+        let n = N.with(|n| { let v = n.get(); n.set(v.wrapping_add(1)); v });
+        if n % 10 == 0 {
+            SOCK.with(|s| if let Some((s, p)) = s {
+                let _ = s.send_to(if n == 0 { b"WATCHDOG_USEC=90000000\nWATCHDOG=1" } else { b"WATCHDOG=1" }, p);
+            });
+        }
+    }
+}
+
 /// Every second: turn the screen off after the chosen time without touches
 fn screen_timeout_tick(ui: &AppWindow) {
     crate::keys::SCREEN_OFF.store(ui.global::<Shell>().get_screen_off(), std::sync::atomic::Ordering::Relaxed);
@@ -4453,6 +4474,7 @@ pub fn start_timers(ui: &AppWindow, st: &Shared) -> Vec<slint::Timer> {
     let live_t = st.borrow().live;
     clock.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
         if let Some(ui) = w.upgrade() {
+            if live_t { heartbeat(); }
             // screen off: the clock once every 20 s (alarms and reminders
             // keep their own timers), nothing to draw in between
             thread_local! { static OFF_TICK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }

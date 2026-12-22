@@ -268,6 +268,8 @@ fn main() {
         ctx.advance(1800);
         down(gx, by); up(gx, by);
         down(gx, by); ctx.advance(1200); ctx.shot("con-hold-half"); up(gx, by);
+        down(gx, by); ctx.advance(1200); up(gx, by);
+        down(gx, by); ctx.advance(1700); up(gx, by);
         ctx.advance(1500);
         assert!(sent().is_empty(), "not held long enough");
         down(gx, by); ctx.advance(2300); up(gx, by);
@@ -317,6 +319,15 @@ fn main() {
         test_line(&ui, "@ASKEND");
         ctx.advance(1500);
         ctx.shot("con-gone");
+        // a tap beside the eyes is nothing, one on the time is the time
+        down(w / 2.0, h * 0.8); up(w / 2.0, h * 0.8);
+        ctx.advance(700);
+        assert!(m.get_clock_p() < 0.01, "a tap beside the eyes");
+        down(w / 2.0, 78.0); up(w / 2.0, 78.0);
+        ctx.advance(900);
+        assert!(m.get_clock_p() > 0.9, "a tap on the time");
+        ctx.shot("con-clock");
+        ctx.advance(4500);
         test_line(&ui, r#"@RUN {"place":"V50S · root","text":"df -h /","out":"Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda21      110G   41G   64G  40% /","state":"ok","secs":4}"#);
         ctx.advance(1500);
         ctx.shot("con-result");

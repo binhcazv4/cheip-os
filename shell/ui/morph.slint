@@ -411,9 +411,6 @@ export component MorphHome inherits Rectangle {
         if (root.mode != 0) { root.go-home(); return; }
         root.affection = min(1, root.affection + 0.05);
         if (MorphG.bot-active && root.on-eyes) { MorphG.bot-touch("@IN pet"); root.react(4, 900ms); return; }
-        // a tap: the eyes become the time for a moment
-        root.clock = true;
-        clock-timer.running = true; clock-timer.restart();
     }
     touch := TouchArea {
         pointer-event(ev) => {
@@ -478,6 +475,25 @@ export component MorphHome inherits Rectangle {
         width: root.width; horizontal-alignment: center;
         text: MorphG.bot-state == 2 ? @tr("thinking…") : MorphG.bot-state == 4 ? @tr("connecting…") : MorphG.bot-state == 5 ? @tr("can't reach DeskBot") : @tr("hold the eyes to talk");
         color: #5a5a5a; font-family: Theme.body; font-size: 14px;
+    }
+    // the time, always there; touched, the eyes become it for a moment
+    if root.mode == 0 || root.p < 0.25: Rectangle {
+        x: (root.width - self.width) / 2; y: root.top - 8px; width: 180px; height: 44px;
+        opacity: (root.mode == 0 ? 1 : 1 - clamp(root.p * 4, 0, 1)) * (1 - clamp(MorphG.clock-p, 0, 1));
+        Text {
+            text: Sys.time + (Sys.has-battery ? "   " + Sys.battery + "%" : "");
+            color: #9a9a9a; font-family: Theme.body; font-size: 17px; font-weight: 600;
+        }
+        if root.mode == 0: TouchArea {
+            clicked => { root.clock = true; clock-timer.running = true; clock-timer.restart(); }
+        }
+    }
+    // a command still runs after its panel was put away
+    if MorphG.con == 0 && MorphG.con-last == 2 && MorphG.con-state == "run" && root.mode == 0 && !root.clock && !root.call: Rectangle {
+        x: (root.width - self.width) / 2; y: root.cy + root.eh + 178px; width: 210px; height: 44px; border-radius: 22px;
+        border-color: #ffffff; border-width: 1.5px;
+        Text { text: "Lệnh đang chạy · xem"; color: #ffffff; font-family: Theme.body; font-size: 14px; }
+        TouchArea { clicked => { MorphG.con = 2; } }
     }
     // Claude Code on the computer: who works or waits, and a dot for each
     if MorphG.bot-active && root.mode == 0 && MorphG.claude.length > 0 && !root.clock && !MorphG.peek && !root.call: Rectangle {
@@ -1009,9 +1025,9 @@ export component MorphHome inherits Rectangle {
             property <bool> holding: self.hold && gt.pressed && self.can;
             changed holding => { self.fill = 0; }
             Timer {
-                interval: 50ms; running: go.holding && go.fill < 1;
+                interval: 16ms; running: go.holding && go.fill < 1;
                 triggered => {
-                    go.fill = min(1, go.fill + 0.025);
+                    go.fill = min(1, go.fill + 0.008);
                     if (go.fill > 0.999) { go.fill = 1; Shell.haptic(); MorphG.con-do("held", ""); }
                 }
             }
@@ -1025,6 +1041,8 @@ export component MorphHome inherits Rectangle {
                 color: go.plain && !go.hold ? #000000 : #ffffff; font-family: Theme.body; font-size: 17px; font-weight: 700;
             }
             gt := TouchArea {
+                // every touch starts from nothing, however soon after the last
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { go.fill = 0; } }
                 clicked => {
                     if (!go.can || go.hold) { return; }
                     if (cs.typing) {
@@ -1036,6 +1054,10 @@ export component MorphHome inherits Rectangle {
                     else { MorphG.bot-touch("@IN read"); }
                 }
             }
+        }
+        if cs.k == 2 && MorphG.con-state == "run": Text {
+            y: cs.btop - 34px; width: root.width; horizontal-alignment: center;
+            text: "Giữ 3 ngón 1 giây ở bất cứ đâu để dừng hết"; color: #6a6a6a; font-family: Theme.body; font-size: 13px;
         }
         // a dot for each of Claude's sessions
         if cs.k == 3 && MorphG.claude.length > 1: Rectangle {

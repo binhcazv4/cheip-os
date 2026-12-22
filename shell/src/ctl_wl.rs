@@ -1984,6 +1984,14 @@ thread_local! {
     static FINGERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! { static ALL_FINGERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+
+/// More than one finger on the glass. Slint lifts the first when a second
+/// lands, and that counts as a click on what is under it
+pub fn many_fingers() -> bool {
+    ALL_FINGERS.with(|f| f.get().count_ones() > 1)
+}
+
 #[cfg_attr(not(feature = "device"), allow(dead_code))]
 fn touch_hook(kind: i32, slot: i32, x: f32, y: f32) {
     HOOK_ALIVE.with(|h| h.set(true));
@@ -1991,6 +1999,7 @@ fn touch_hook(kind: i32, slot: i32, x: f32, y: f32) {
         return;
     }
     let bit = 1u32 << slot;
+    ALL_FINGERS.with(|f| f.set(if kind == 0 { f.get() | bit } else if kind == 2 { f.get() & !bit } else { f.get() }));
     if kind == 0 && FINGERS.with(|f| f.get()) == 0 {
         // a new touch: the app owns it only if it lands on the app (the
         // TouchArea, right after this, says so)

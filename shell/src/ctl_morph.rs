@@ -207,7 +207,7 @@ pub fn screen(on: bool) {
     bot(if on { "@IN light" } else { "@IN dark" });
 }
 
-/// volume down held: DeskBot stops everything it started
+/// three fingers held (or volume down): DeskBot stops everything it started
 pub fn stop_key(ui: &AppWindow) {
     let m = ui.global::<MorphG>();
     if !m.get_bot_active() {
@@ -848,6 +848,8 @@ pub fn wire(ui: &AppWindow, _st: &Shared) {
         let w = ui.as_weak();
         move |r, text| {
             let Some(ui) = w.upgrade() else { return };
+            // a hand laid on the screen is not an answer
+            if crate::ctl_wl::many_fingers() { return; }
             let m = ui.global::<MorphG>();
             let on: Vec<usize> = slint::Model::iter(&m.get_con_opts()).enumerate().filter(|(_, o)| o.on).map(|(i, _)| i).collect();
             let (r, held) = if r == "held" { ("yes", true) } else { (r.as_str(), false) };
