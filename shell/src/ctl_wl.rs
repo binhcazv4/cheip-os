@@ -1213,6 +1213,10 @@ fn spawn_app(app: &str, prog: &str, args: &[String], socket: &str) {
         // 153 segfaults at start on the phone (tested 01/12); without
         // them it runs and draws into shm buffers
         .env_remove("DISPLAY")
+        // the shell's own video player draws without a window (gl_video_branch)
+        .env_remove("GST_GL_WINDOW")
+        .env_remove("GST_GL_PLATFORM")
+        .env_remove("GST_GL_API")
         // GTK apps (Linux apps): GL drawing when the shell takes GPU buffers
         // (below), the shell keyboard as input method, no accessibility bus,
         // phone look

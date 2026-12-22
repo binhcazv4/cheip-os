@@ -170,6 +170,9 @@ pub fn file_uri(p: &Path) -> Option<String> {
 #[cfg(feature = "native")]
 /// Coda video: videoconvert ! videoscale ! RGBA largo `width` ! appsink
 pub fn video_branch(width: Option<u32>) -> Result<(gst::Bin, gst_app::AppSink), String> {
+    if let Some(b) = gl_video_branch(width) {
+        return Ok(b);
+    }
     let bin = gst::Bin::new();
     let conv = gst::ElementFactory::make("videoconvert").build().map_err(|e| e.to_string())?;
     let scale = gst::ElementFactory::make("videoscale").build().map_err(|e| e.to_string())?;
@@ -183,6 +186,49 @@ pub fn video_branch(width: Option<u32>) -> Result<(gst::Bin, gst_app::AppSink), 
     let pad = conv.static_pad("sink").ok_or("pad")?;
     bin.add_pad(&gst::GhostPad::with_target(&pad).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok((bin, sink))
+}
+
+/// The same tail on the GPU, for devices that ask for it (CHEIP_VIDEO_GL=1):
+/// the frames of a hardware decoder are imported as dma-buf, converted and
+/// scaled there, and only the small RGBA picture is read back. On the V50S
+/// 10 s of 1080p take 0.9 s of CPU instead of 14.6: the CPU path reads the
+/// decoder's uncached memory. None (then the CPU does it) without GStreamer's
+/// GL elements or when their context does not start.
+#[cfg(feature = "native")]
+fn gl_video_branch(width: Option<u32>) -> Option<(gst::Bin, gst_app::AppSink)> {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*OK.get_or_init(|| {
+        if std::env::var("CHEIP_VIDEO_GL").as_deref() != Ok("1") {
+            return false;
+        }
+        // READY creates the GL context: a driver that refuses says so here
+        let Ok(probe) = gst::ElementFactory::make("glcolorconvert").build() else { return false };
+        let ok = probe.set_state(gst::State::Ready).is_ok();
+        let _ = probe.set_state(gst::State::Null);
+        eprintln!("video: conversion on the {}", if ok { "GPU" } else { "CPU (no GL context)" });
+        ok
+    }) {
+        return None;
+    }
+    let make = |n: &str| gst::ElementFactory::make(n).build().ok();
+    let (up, only, conv, scale, down) = (make("glupload")?, make("capsfilter")?, make("glcolorconvert")?, make("glcolorscale")?, make("gldownload")?);
+    // A decoder's dma-buf must become an "external" texture: as a plain 2D
+    // one the driver hands out raw YUV and every colour is wrong. Software
+    // decoders have planes in normal memory, plain textures are right there
+    let kinds = "video/x-raw(memory:GLMemory),format=RGBA,texture-target=external-oes;\
+                 video/x-raw(memory:GLMemory),format={I420,YV12,Y42B,Y444,I420_10LE,I422_10LE,Y444_10LE},texture-target=2D";
+    only.set_property("caps", kinds.parse::<gst::Caps>().ok()?);
+    let mut caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").field("pixel-aspect-ratio", gst::Fraction::new(1, 1));
+    if let Some(w) = width {
+        caps = caps.field("width", w as i32);
+    }
+    let sink = gst_app::AppSink::builder().caps(&caps.build()).max_buffers(2).drop(true).build();
+    let bin = gst::Bin::new();
+    bin.add_many([&up, &only, &conv, &scale, &down, sink.upcast_ref()]).ok()?;
+    gst::Element::link_many([&up, &only, &conv, &scale, &down, sink.upcast_ref()]).ok()?;
+    let pad = up.static_pad("sink")?;
+    bin.add_pad(&gst::GhostPad::with_target(&pad).ok()?).ok()?;
+    Some((bin, sink))
 }
 
 #[cfg(feature = "native")]
