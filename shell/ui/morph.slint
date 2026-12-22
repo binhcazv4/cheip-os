@@ -508,18 +508,25 @@ export component MorphHome inherits Rectangle {
         height: root.height - root.inset;
         opacity: root.alpha(2);
         property <length> fw: root.width - 2 * root.pad;
+        // a phone on its side: the sliders and options left, the toggles
+        // right (the same numbers as Engine::target)
+        property <bool> wide: root.width > root.height && root.height < 700px;
+        property <length> lw: self.wide ? (self.fw - 24px) * 0.36 : self.fw;
+        property <int> cols: self.wide ? 4 : 3;
+        property <length> tx: self.wide ? root.pad + self.lw + 24px : root.pad;
+        property <length> ty: self.wide ? root.top : root.top + 236px;
         Text {
             x: root.pad; y: root.top - 16px; text: Sys.time; color: #ffffff; font-family: Theme.display; font-size: 40px; font-weight: 700;
         }
         Text {
-            x: root.pad; y: root.top + 34px; width: parent.fw; overflow: elide;
+            x: root.pad; y: root.top + 34px; width: parent.lw; overflow: elide;
             text: Sys.date + (Sys.has-battery ? "  ·  " + Sys.battery + "%" + (Sys.charging ? " ⚡" : "") : "");
             color: #8a8a8a; font-family: Theme.body; font-size: 13px;
         }
         for k in 2: Rectangle {
             // the volume is PipeWire's own (the same as the hardware keys)
             property <float> v: k == 0 ? Sys.brightness : Sys.output-available ? Sys.output-volume : Sys.volume;
-            x: root.pad; y: root.top + 70px + k * 76px; width: parent.fw; height: 60px; border-radius: 30px;
+            x: root.pad; y: root.top + 70px + k * 76px; width: parent.lw; height: 60px; border-radius: 30px;
             property <length> filled: max(self.height, self.width * self.v);
             // the rest of the track, from under the round end of the white
             Rectangle {
@@ -546,9 +553,9 @@ export component MorphHome inherits Rectangle {
             }
         }
         // the quick toggles, round: white when on
-        property <length> tw: (self.fw - 24px) / 3;
+        property <length> tw: ((self.wide ? self.fw - self.lw - 24px : self.fw) - 12px * (self.cols - 1)) / self.cols;
         for t[i] in Sys.toggles: Rectangle {
-            x: root.pad + mod(i, 3) * (parent.tw + 12px); y: root.top + 236px + floor(i / 3) * 84px;
+            x: parent.tx + mod(i, parent.cols) * (parent.tw + 12px); y: parent.ty + floor(i / parent.cols) * 84px;
             width: parent.tw; height: 72px; border-radius: 36px;
             background: t.on ? #ffffff : #000000;
             border-color: #ffffff; border-width: t.on ? 0px : 1.5px;
@@ -568,15 +575,15 @@ export component MorphHome inherits Rectangle {
             }
         }
         // the eyes' own options and the power menu
-        property <length> orow: root.top + 236px + ceil(Sys.toggles.length / 3) * 84px + 8px;
+        property <length> orow: root.top + 236px + (self.wide ? 0px : ceil(Sys.toggles.length / 3) * 84px + 8px);
         for o[j] in [
             { label: @tr("Eco eyes"), on: MorphG.eco },
             { label: @tr("DeskBot"), on: MorphG.bot-active },
             { label: @tr("Classic home"), on: false },
             { label: @tr("Power"), on: false },
         ]: Rectangle {
-            x: root.pad + mod(j, 2) * (parent.fw / 2 + 6px); y: parent.orow + floor(j / 2) * 60px;
-            width: parent.fw / 2 - 6px; height: 50px; border-radius: 25px;
+            x: root.pad + mod(j, 2) * (parent.lw / 2 + 6px); y: parent.orow + floor(j / 2) * 60px;
+            width: parent.lw / 2 - 6px; height: 50px; border-radius: 25px;
             background: o.on ? #ffffff : #000000;
             border-color: #3a3a3a; border-width: o.on ? 0px : 1.5px;
             Text {

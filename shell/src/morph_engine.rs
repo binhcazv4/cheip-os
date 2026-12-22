@@ -632,14 +632,18 @@ impl Engine {
                 R { x: PAD + (k % 4) as f32 * cw + (cw - 60.0) / 2.0, y: TOP + 64.0 + ((k / 4) as f32 + first) * 100.0 - i.scroll, w: 60.0, h: 60.0, r: 20.0, line: 0.0 }
             }
             2 => {
+                // a phone on its side: the sliders left, the toggles right
+                let wide = i.w > i.h && i.h < 700.0;
+                let lw = if wide { (fw - 24.0) * 0.36 } else { fw };
                 if j < 2 {
-                    return R { x: PAD, y: TOP + 70.0 + j as f32 * 76.0, w: (fw * i.sliders[j]).max(60.0), h: 60.0, r: 30.0, line: 0.0 };
+                    return R { x: PAD, y: TOP + 70.0 + j as f32 * 76.0, w: (lw * i.sliders[j]).max(60.0), h: 60.0, r: 30.0, line: 0.0 };
                 }
                 let k = j - 2;
                 let k = if i.toggles.is_empty() { k } else { k % i.toggles.len() };
-                let tw = (fw - 24.0) / 3.0;
+                let (n, x, y, w) = if wide { (4, PAD + lw + 24.0, TOP, fw - lw - 24.0) } else { (3, PAD, TOP + 236.0, fw) };
+                let tw = (w - 12.0 * (n - 1) as f32) / n as f32;
                 let on = i.toggles.get(k).copied().unwrap_or(true);
-                R { x: PAD + (k % 3) as f32 * (tw + 12.0), y: TOP + 236.0 + (k / 3) as f32 * 84.0, w: tw, h: 72.0, r: 36.0, line: if on { 0.0 } else { 1.5 } }
+                R { x: x + (k % n) as f32 * (tw + 12.0), y: y + (k / n) as f32 * 84.0, w: tw, h: 72.0, r: 36.0, line: if on { 0.0 } else { 1.5 } }
             }
             3 if i.recents > 0 => {
                 let (w, h) = (i.w * 0.62, (i.h - i.inset) * 0.58);
@@ -1183,6 +1187,17 @@ mod tests {
             }
         }
         panic!("never at rest (expr {})", i.expr);
+    }
+
+    #[test]
+    fn controls_fit_the_screen() {
+        for (w, h) in [(432.0, 936.0), (936.0, 432.0), (1280.0, 800.0)] {
+            let i = Input { w, h, toggles: vec![true; 15], ..home() };
+            for j in 0..17 {
+                let r = Engine::target(j, 2, &i);
+                assert!(r.x >= 0.0 && r.x + r.w <= w && r.y + r.h <= h, "piece {j} leaves {w}x{h}");
+            }
+        }
     }
 
     #[test]
