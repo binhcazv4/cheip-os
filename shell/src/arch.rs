@@ -136,6 +136,7 @@ mod native {
 
     pub fn wire_audio(ui: &AppWindow) {
         let (tx, rx) = mpsc::channel();
+        let ready = tx.clone();
         AUDIO.with_borrow_mut(|audio| *audio = Some(tx));
         let weak = ui.as_weak();
         crate::bg(move || audio_worker(rx, weak));
@@ -143,7 +144,16 @@ mod native {
         shell.on_output_refresh(|| send(Audio::Read));
         shell.on_output_mute(|| send(Audio::Mute));
         shell.on_output_set(|value| send(Audio::Volume(value.clamp(0.0, 1.0))));
-        send(Audio::Read);
+        // The interface starts before PipeWire: read once it answers
+        crate::bg(move || {
+            for _ in 0..120 {
+                if read_audio().is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            let _ = ready.send(Audio::Read);
+        });
     }
 }
 
